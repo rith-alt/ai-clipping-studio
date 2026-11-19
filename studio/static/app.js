@@ -62,7 +62,11 @@ function enterApp() {
   $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
   go(page); pollJobs(); statusTick();
   // first start only: studios that already have streamers never see the guide by itself
-  api("/api/home").then((d) => { if (!d.welcome_done && !d.streamers) openWelcome(); }).catch(() => {});
+  api("/api/home").then((d) => {
+    if (!d.welcome_done && !d.streamers) { openWelcome(); return; }
+    let done = false; try { done = localStorage.getItem("cs_tour_done") === "1"; } catch {}
+    if (!done) setTimeout(startTour, 1200);
+  }).catch(() => {});
 }
 
 // ---------- first-run welcome guide ----------
@@ -152,7 +156,7 @@ function go(p) {
 $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
 
 // ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
-const SET_TAB = { "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
+const SET_TAB = { "Sounds": "general", "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
   "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
   "Captions": "captions", "Moment words": "advanced",
   "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
@@ -637,6 +641,161 @@ function edInspector(c, d) {
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
 }
 
+// ---------- export panel ----------
+const ex = { id: null, opts: { aspect: "9:16", res: "1080", fps: "source", format: "mp4", quality: "balanced" }, job: null, file: null };
+const EX_SIZE = { "9:16": [9, 16], "16:9": [16, 9], "1:1": [1, 1], "4:5": [4, 5] };
+function exSizeText() {
+  const [a, b] = EX_SIZE[ex.opts.aspect], s = Number(ex.opts.res);
+  const w = a <= b ? s : Math.round(s * a / b), h = a <= b ? Math.round(s * b / a) : s;
+  $("#exSize").textContent = `${w - w % 2} × ${h - h % 2} pixels · ${ex.opts.format.toUpperCase()} · a new file in the Exports folder (the clip itself is not changed)` +
+    (ex.opts.aspect !== "9:16" ? ". The whole clip is fitted over a soft blurred fill, so nothing is cut off." : ".");
+}
+function openExport(id) {
+  if (!id) { toast("Select a clip first: click a card in the Library, or open a clip in the editor."); return; }
+  ex.id = id; ex.job = null; ex.file = null;
+  const c = libClips.find((x) => x.id === id) || {};
+  $("#exClip").textContent = c.title || c.name || `Clip #${id}`;
+  try { Object.assign(ex.opts, JSON.parse(localStorage.getItem("cs_export") || "{}")); } catch {}
+  $$("#exForm .seg").forEach((sg) => sg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === ex.opts[sg.dataset.k])));
+  $("#exForm").classList.remove("hidden"); $("#exProg").classList.add("hidden"); $("#exProg").classList.remove("done");
+  $("#exGo").classList.remove("hidden"); $("#exGo").disabled = false; $("#exReveal").classList.add("hidden");
+  exSizeText(); $("#exportModal").classList.remove("hidden");
+}
+$$("#exForm .seg").forEach((sg) => sg.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+  ex.opts[sg.dataset.k] = b.dataset.v; sg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); exSizeText();
+  try { localStorage.setItem("cs_export", JSON.stringify(ex.opts)); } catch {}
+})));
+$("#exClose").onclick = () => $("#exportModal").classList.add("hidden");
+function exRing(p) { const c = 2 * Math.PI * 52; $("#exBar").style.strokeDasharray = `${c}`; $("#exBar").style.strokeDashoffset = `${c * (1 - p)}`; $("#exPct").textContent = `${Math.round(p * 100)}%`; }
+$("#exGo").onclick = async () => {
+  $("#exGo").disabled = true;
+  try {
+    const r = await api(`/api/clips/${ex.id}/export`, { method: "POST", body: ex.opts });
+    ex.job = r.job_id; $("#exForm").classList.add("hidden"); $("#exProg").classList.remove("hidden"); $("#exGo").classList.add("hidden"); exRing(0);
+    exPoll();
+  } catch (err) { toast(err.message, true); $("#exGo").disabled = false; }
+};
+async function exPoll() {
+  if (!ex.job) return;
+  let j;
+  try { j = (await api(`/api/jobs/${ex.job}`)).job; } catch { setTimeout(exPoll, 2000); return; }
+  const dur = (j.result || {}).duration || 0;
+  const all = [...`${j.log || ""} ${j.progress || ""}`.matchAll(/out_time_(?:us|ms)=(\d+)/g)], m = all.length ? all[all.length - 1] : null;
+  if (j.status === "queued") $("#exState").textContent = j.message && j.message.startsWith("Waiting") ? j.message : "Waiting to start...";
+  if (j.status === "running") { $("#exState").textContent = "Exporting..."; if (m && dur) exRing(Math.min(0.99, Number(m[1]) / 1e6 / dur)); }
+  if (j.status === "done") {
+    exRing(1); $("#exProg").classList.add("done"); ex.file = (j.result || {}).file;
+    $("#exState").textContent = `Done: ${(j.result || {}).name || ""} (${(j.result || {}).mb || "?"} MB)`; $("#exReveal").classList.remove("hidden");
+    markSaved("Exported"); return;
+  }
+  if (["failed", "cancelled"].includes(j.status)) { $("#exState").textContent = j.message || "The export did not finish."; $("#exProg").classList.add("bad"); return; }
+  setTimeout(exPoll, 800);
+}
+$("#exReveal").onclick = () => api("/api/exports/reveal", { method: "POST", body: { file: ex.file } }).catch((e) => toast(e.message, true));
+$("#exportBtn").onclick = () => openExport(page === "editor" ? ed.rootId : selClip);
+
+// ---------- command palette (Ctrl+K), shortcut list (?) ----------
+function palActions() {
+  const acts = [...document.querySelectorAll(".nav[data-page]")].map((b) => ({ label: `Go to ${b.querySelector(".lbl").textContent}`, hint: "Page", run: () => go(b.dataset.page) }));
+  acts.push(
+    { label: "Add a link or a name", hint: "Twitch / YouTube", run: () => openLinkBox() },
+    { label: "Export the selected clip", hint: "Export", run: () => openExport(page === "editor" ? ed.rootId : selClip) },
+    { label: "Show favourites", hint: "Library", run: () => { go("library"); setTimeout(() => document.querySelector('.chip[data-f="fav"]').click(), 60); } },
+    { label: "Show clips that need a decision", hint: "Library", run: () => { go("library"); setTimeout(() => document.querySelector('.chip[data-f="review"]').click(), 60); } },
+    { label: "Fold / open the side menu", hint: "View", run: () => setSide(!$(".shell").classList.contains("folded")) },
+    { label: "Keyboard shortcuts", hint: "?", run: () => openKeys() },
+    { label: "Start the guided tour", hint: "Help", run: () => (typeof startTour === "function" ? startTour() : null) },
+    { label: "Open the welcome guide", hint: "Help", run: () => openWelcome() });
+  for (const [t, n] of [["noir", "Noir"], ["midnight", "Midnight"], ["warm", "Warm Studio"]]) acts.push({ label: `Theme: ${n}`, hint: "Look", run: () => applyTheme(t) });
+  for (const t of ["general", "clips", "captions", "posting", "updates", "advanced"]) acts.push({ label: `Settings: ${t[0].toUpperCase() + t.slice(1)}`, hint: "Settings", run: () => { go("settings"); setTab(t); } });
+  for (const c of libClips.filter((x) => !x.merged_into).slice(0, 400)) acts.push({ label: c.title || c.name, hint: `Clip · ${c.display || c.streamer || ""}`, run: () => openEditor(c.id), clip: true });
+  return acts;
+}
+const pal = { items: [], i: 0 };
+function fuzzy(q, s) { q = q.toLowerCase(); s = s.toLowerCase(); if (!q) return 1; if (s.includes(q)) return 2 + (s.startsWith(q) ? 1 : 0);
+  let k = 0; for (const ch of s) if (ch === q[k]) k++; return k === q.length ? 1 : 0; }
+function palRender() {
+  const q = $("#palInput").value.trim(), all = palActions().filter((a) => q || !a.clip);
+  pal.items = all.map((a) => ({ a, s: fuzzy(q, a.label + " " + a.hint) })).filter((x) => x.s > 0).sort((x, y) => y.s - x.s).slice(0, 12).map((x) => x.a);
+  pal.i = Math.min(pal.i, Math.max(0, pal.items.length - 1));
+  $("#palList").innerHTML = pal.items.length ? pal.items.map((a, i) => `<li role="option" data-i="${i}" class="${i === pal.i ? "on" : ""}" aria-selected="${i === pal.i}"><span>${esc(a.label)}</span><small>${esc(a.hint)}</small></li>`).join("")
+    : '<li class="none">Nothing found. Try other words.</li>';
+  $$("#palList li[data-i]").forEach((li) => (li.onclick = () => palRun(Number(li.dataset.i))));
+}
+function palRun(i) { const a = pal.items[i]; closePalette(); if (a) setTimeout(a.run, 30); }
+async function openPalette() {
+  if (!libClips.length) { try { libClips = (await api("/api/clips")).clips; } catch {} }
+  pal.i = 0; $("#palInput").value = ""; $("#palette").classList.remove("hidden"); palRender(); setTimeout(() => $("#palInput").focus(), 20);
+}
+function closePalette() { $("#palette").classList.add("hidden"); }
+$("#palInput").addEventListener("input", () => { pal.i = 0; palRender(); });
+$("#palInput").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); pal.i = Math.min(pal.items.length - 1, pal.i + 1); palRender(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); pal.i = Math.max(0, pal.i - 1); palRender(); }
+  else if (e.key === "Enter") { e.preventDefault(); palRun(pal.i); }
+  else if (e.key === "Escape") closePalette();
+});
+$("#palette").addEventListener("click", (e) => { if (e.target.id === "palette") closePalette(); });
+$("#paletteBtn").onclick = openPalette;
+function openKeys() { $("#keysModal").classList.remove("hidden"); }
+$("#keysClose").onclick = () => $("#keysModal").classList.add("hidden");
+document.addEventListener("keydown", (e) => {
+  const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#palette").classList.contains("hidden") ? openPalette() : closePalette(); return; }
+  if (e.key === "Escape") { for (const id of ["#keysModal", "#exportModal", "#palette"]) if (!$(id).classList.contains("hidden")) { $(id).classList.add("hidden"); return; } }
+  if (!typing && e.key === "?" ) { e.preventDefault(); openKeys(); }
+});
+
+// ---------- guided tour (5 short tips, skippable, once) ----------
+const TOUR = [
+  { sel: ".side nav", t: "Your pages", x: "Everything lives here. Fold the menu with the arrow at the top if you want more room." },
+  { sel: ".bigacts", t: "Start here", x: "Review new clips, add a streamer by name or link, or clip a video. One click each." },
+  { sel: "#homeAttention", t: "What needs you", x: "Anything that needs a decision shows up here, with a button that fixes it." },
+  { sel: "#paletteBtn", t: "Find anything", x: "Press Ctrl + K and type: pages, settings, themes, even a clip's name. Press ? for all shortcuts." },
+  { sel: "#queuebar", t: "Always up to date", x: "The bar at the bottom shows what is being made, who is recording, how busy your PC is, and that changes are saved." },
+];
+let tourI = -1;
+function startTour() { go("home"); tourI = 0; setTimeout(showTour, 350); }
+function endTour() { tourI = -1; $("#tourTip").classList.add("hidden"); $("#tourRing").classList.add("hidden"); try { localStorage.setItem("cs_tour_done", "1"); } catch {} }
+function showTour() {
+  const st = TOUR[tourI], el = st && document.querySelector(st.sel);
+  if (!st || !el) { endTour(); return; }
+  const r = el.getBoundingClientRect(), tip = $("#tourTip"), ring = $("#tourRing");
+  ring.style.left = `${r.left - 6}px`; ring.style.top = `${r.top - 6}px`; ring.style.width = `${r.width + 12}px`; ring.style.height = `${r.height + 12}px`;
+  ring.classList.remove("hidden");
+  tip.querySelector(".tstep").textContent = `Step ${tourI + 1} of ${TOUR.length}`; tip.querySelector("h3").textContent = st.t; tip.querySelector(".ttext").textContent = st.x;
+  tip.querySelector(".tnext").textContent = tourI === TOUR.length - 1 ? "Done" : "Next";
+  tip.classList.remove("hidden");
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let x = r.right + 16, y = r.top;
+  if (x + tw > innerWidth - 12) { x = Math.max(12, r.left - tw - 16); }
+  if (x < 12 || r.width > innerWidth * 0.6) { x = Math.min(innerWidth - tw - 12, Math.max(12, r.left)); y = r.top > th + 24 ? r.top - th - 16 : r.bottom + 16; }
+  tip.style.left = `${Math.round(x)}px`; tip.style.top = `${Math.round(Math.min(innerHeight - th - 12, Math.max(12, y)))}px`;
+  tip.querySelector(".tnext").focus();
+}
+$("#tourTip .tnext").onclick = () => { tourI++; tourI >= TOUR.length ? endTour() : showTour(); };
+$("#tourTip .tskip").onclick = endTour;
+$("#openTour").onclick = startTour;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && tourI >= 0) endTour(); });
+window.addEventListener("resize", () => { if (tourI >= 0) showTour(); });
+
+// ---------- optional soft sound when a clip is ready (off by default) ----------
+function chime() {
+  try {
+    const A = window.AudioContext || window.webkitAudioContext, ctx = new A(), now = ctx.currentTime;
+    [[660, 0], [880, 0.12]].forEach(([f, t]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, now + t); g.gain.linearRampToValueAtTime(0.06, now + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + t + 0.5);
+      o.connect(g).connect(ctx.destination); o.start(now + t); o.stop(now + t + 0.55);
+    });
+    setTimeout(() => ctx.close(), 900);
+  } catch {}
+}
+const soundOn = () => { try { return localStorage.getItem("cs_sound") === "1"; } catch { return false; } };
+$("#soundOn").checked = soundOn();
+$("#soundOn").onchange = () => { try { localStorage.setItem("cs_sound", $("#soundOn").checked ? "1" : "0"); } catch {} markSaved("Saved"); };
+$("#soundTest").onclick = chime;
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
@@ -664,6 +823,7 @@ async function loadHome(first) {
   if (homeSeen != null && d.needs_review > homeSeen) {           // a new clip just arrived
     toast(d.needs_review - homeSeen === 1 ? "A new clip is ready for review!" : `${d.needs_review - homeSeen} new clips are ready for review!`);
     const nc = $("#navReviewCount"); nc.classList.remove("bump"); void nc.offsetWidth; nc.classList.add("bump");
+    if (soundOn()) chime();
   }
   homeSeen = d.needs_review;
   if (d.live_not_recording.length) parts.push(`${listNames(d.live_not_recording)} ${d.live_not_recording.length === 1 ? "is" : "are"} live but not recorded.`);

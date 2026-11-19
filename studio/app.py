@@ -106,6 +106,8 @@ worker.extra["facecam_frame"] = facecam.frame_job
 worker.extra["facecam_auto"] = facecam_auto.auto_job
 worker.extra["facecam_check"] = facecam_auto.check_job
 worker.extra["caption"] = captions.caption_job
+import exporter  # noqa: E402
+worker.extra["export"] = exporter.export_job
 worker.extra["channel_remake"] = channels.remake_job
 import viral  # noqa: E402
 worker.extra["upload_copy"] = viral.upload_copy_job
@@ -722,6 +724,35 @@ def clip_wave(cid):
     data = {"peaks": [round(v / top, 3) for v in peaks], "duration": len(a) / 4000}
     out.write_text(json.dumps(data))
     return ok(**data)
+
+
+@app.post("/api/clips/<int:cid>/export")
+def export_clip(cid):
+    """Export panel: a NEW file in the Exports folder (shape, size, frame rate, format, quality). The clip is not changed."""
+    c, p = clip_or_404(cid)
+    root = store.family_root(c) or c
+    opts = exporter.parse(body())
+    jid = worker.submit("export", f"Export {opts['aspect']} {opts['res']}p: {p.name}", {"clip_id": root["id"], **opts})
+    return ok(job_id=jid, size=exporter.size_for(opts["aspect"], opts["res"]))
+
+
+@app.get("/api/jobs/<int:jid>")
+def get_job(jid):
+    j = store.job(jid)
+    if not j:
+        raise store.Bad("That task was not found.")
+    j.pop("params", None)
+    return ok(job=j)
+
+
+@app.post("/api/exports/reveal")
+def reveal_export():
+    f = Path(str(body().get("file") or ""))
+    folder = store.clips_dir() / "Exports"
+    if not f.exists() or not store.inside(f, folder):
+        raise store.Bad("That export was not found.")
+    subprocess.Popen(["explorer", "/select,", str(f)], creationflags=jobs.NO_WINDOW)
+    return ok()
 
 
 @app.post("/api/clips/<int:cid>/recut")

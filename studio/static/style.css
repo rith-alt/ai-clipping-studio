@@ -593,3 +593,69 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 @keyframes markin { 0% { opacity: 0; transform: translateY(6px); } 20% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
 .burst { display: none !important; }
 .statusbar.busy::after { animation-duration: 1.8s; }
+
+/* ===================== NOIR phase 5: export panel ===================== */
+.exportcard { width: 620px; max-width: calc(100vw - 32px); padding: 22px; }
+.exportcard h2 { font-family: var(--font-display); font-size: 22px; font-weight: 600; }
+.exsec { margin: 14px 0 0; } .exlab { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
+.exgrid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 18px; justify-content: start; }
+.seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.seg button { background: var(--btn); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 8px 12px; font: inherit; font-size: 13.5px; cursor: pointer;
+  transition: border-color var(--t-micro) var(--ease-io), color var(--t-micro), background var(--t-micro); }
+.seg button:hover { color: var(--text); border-color: var(--line-strong); }
+.seg button.on { color: var(--text); border-color: var(--gold); background: rgb(var(--accent-rgb) / .08); box-shadow: 0 0 0 1px var(--gold) inset; }
+.aspects button { display: grid; justify-items: center; gap: 4px; width: 130px; padding: 12px 8px; }
+.aspects small { color: var(--muted); font-size: 11px; }
+.shape { display: block; border: 1.5px solid currentColor; border-radius: 3px; height: 30px; }
+.s916 { width: 17px; } .s169 { width: 44px; height: 25px; margin: 2px 0 3px; } .s11 { width: 30px; } .s45 { width: 24px; }
+.seg button.on .shape { border-color: var(--gold); }
+.exprog { display: flex; align-items: center; gap: 20px; margin: 18px 0 6px; }
+.ring { width: 120px; height: 120px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 6; }
+.ring .trk { stroke: var(--track); } .ring .bar { stroke: var(--gold); stroke-linecap: round; transition: stroke-dashoffset 600ms var(--ease-out); stroke-dasharray: 327; stroke-dashoffset: 327; }
+.ring .tick { fill: none; stroke: var(--gold); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 60; stroke-dashoffset: 60; transform: rotate(90deg); transform-origin: 60px 60px; }
+.exprog.done .ring .tick { animation: draw 450ms 150ms var(--ease-out) forwards; } .exprog.done .ring .bar { stroke: var(--sage); }
+.exprog.bad .ring .bar { stroke: var(--rose); }
+.ringtxt { display: grid; gap: 4px; } .ringtxt b { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; } .ringtxt span { color: var(--muted); }
+.exprog.done .ringtxt b { color: var(--sage); }
+
+/* ===================== NOIR phase 6: command palette + shortcut list ===================== */
+#palette { align-items: flex-start; padding-top: 14vh; }
+.palcard { width: 620px; max-width: calc(100vw - 32px); padding: 8px; }
+.palcard input { width: 100%; font-size: 17px; padding: 14px 16px; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.palcard input:focus { border-color: var(--gold); }
+.pallist { list-style: none; margin: 6px 0 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+.pallist li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--r-ctl); cursor: pointer; transition: background var(--t-micro); }
+.pallist li small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pallist li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pallist li.on, .pallist li:hover { background: rgb(var(--accent-rgb) / .10); box-shadow: inset 2px 0 0 var(--gold); }
+.pallist li.none { color: var(--muted); cursor: default; }
+.keyscard { width: 640px; max-width: calc(100vw - 32px); } .keyscard h2 { font-family: var(--font-display); font-size: 22px; }
+.keysgrid h3 { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 16px 0 6px; }
+.keysgrid dl { display: grid; grid-template-columns: 200px 1fr; gap: 6px 14px; margin: 0; } .keysgrid dd { margin: 0; color: var(--text); }
+kbd { font: 12px/1 var(--font-ui); padding: 3px 7px; border-radius: 6px; background: var(--btn); border: 1px solid var(--line-strong); border-bottom-width: 2px; color: var(--text); }
+
+/* ===================== NOIR phase 7: tour, focus, polish ===================== */
+.tourtip { position: fixed; z-index: 70; width: 320px; padding: 16px 18px; background: var(--card); border: 1px solid rgb(var(--accent-rgb) / .45);
+  border-radius: var(--r-panel); box-shadow: 0 16px 40px rgb(0 0 0 / .45); animation: modalin var(--t-modal) var(--ease-out); }
+.tourtip h3 { margin: 2px 0 6px; font-family: var(--font-display); font-size: 19px; font-weight: 600; }
+.tourtip .tstep { margin: 0; color: var(--gold); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; } .tourtip .ttext { margin: 0 0 12px; color: var(--muted); }
+.tourring { position: fixed; z-index: 69; border-radius: 14px; border: 1.5px solid var(--gold); box-shadow: 0 0 0 9999px rgb(0 0 0 / .45);
+  pointer-events: none; transition: left var(--t-panel) var(--ease-io), top var(--t-panel) var(--ease-io), width var(--t-panel) var(--ease-io), height var(--t-panel) var(--ease-io); }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.btn:focus-visible, .nav:focus-visible, .bigbtn:focus-visible, .chip:focus-visible, .iconbtn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .15); }
+.toast { right: 20px; bottom: 44px; }
+::selection { background: rgb(var(--accent-rgb) / .35); color: var(--text); }
+* { scrollbar-color: var(--line-strong) transparent; }
+img { content-visibility: auto; }
+@media (prefers-reduced-motion: reduce) { .tourring { transition: none; } }
+/* contrast + "gold is an accent only" fixes found in the after-screenshots */
+.bigbtn.primary { background: var(--gold); color: var(--on-accent); } .bigbtn.primary b { color: var(--on-accent); }
+.bigbtn.primary span { color: rgb(23 23 23 / .78); }
+.hero { background: var(--card); border-color: var(--line); box-shadow: var(--shadow), inset 3px 0 0 var(--gold); }
+.attn { background: var(--panel); border-color: var(--line); border-left-width: 3px; }
+.attn.yellow { border-left-color: var(--amber); } .attn.red { border-left-color: var(--rose); background: rgb(var(--rose-rgb) / .06); }
+.linkbox { background: var(--card); border-color: var(--line); box-shadow: var(--shadow), inset 3px 0 0 var(--gold); }
+.scard .row.end .btn.primary, #page-settings .card .row.end .btn.primary { color: var(--gold); background: var(--btn); border: 1px solid rgb(var(--accent-rgb) / .5); font-weight: 600; }
+.scard .row.end .btn.primary:hover, #page-settings .card .row.end .btn.primary:hover { background: rgb(var(--accent-rgb) / .12); color: var(--gold-soft); }
+.btn.danger { background: rgb(var(--rose-rgb) / .14); border-color: rgb(var(--rose-rgb) / .5); color: var(--rose); }
