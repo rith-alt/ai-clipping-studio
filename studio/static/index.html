@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Clipping Studio</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#171717">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Clipping Studio">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<script src="/static/vendor/qrcode.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -481,6 +488,27 @@
           <label>Voice effect <select id="fxVoiceKind"></select></label></div>
         <div class="row end"><span id="fxMsg" class="msg small"></span><button id="fxSave" class="btn primary" type="button">Save</button></div>
       </div>
+      <div class="card" id="phoneCard">
+        <h2>Use from your phone</h2>
+        <p class="explain">Your phone becomes a remote: the PC still does all the work. Both switches are OFF until you turn them on.</p>
+        <label class="check"><input type="checkbox" id="remLan"> Use from my phone (same Wi-Fi)</label>
+        <label class="check"><input type="checkbox" id="remTs"> Use from anywhere with Tailscale</label>
+        <div id="remInfo" class="reminfo"></div>
+        <details class="how"><summary>The phone cannot open the address?</summary><p class="muted small">Windows may block it the first time.
+          On this PC a window "Windows Defender Firewall has blocked some features of this app" may appear: tick only
+          <b>Private networks</b> and press <b>Allow access</b>. If no window appeared: Start &rarr; type <b>Allow an app through
+          Windows Firewall</b> &rarr; <b>Change settings</b> &rarr; find <b>python</b> (Clipping Studio) &rarr; tick <b>Private</b> only &rarr; OK.
+          Phone and PC must be on the same Wi-Fi (not guest Wi-Fi). The studio never changes firewall settings itself.</p></details>
+        <details class="how"><summary>Use it from anywhere (Tailscale, free)</summary><p class="muted small">1. On this PC: get Tailscale from
+          <b>tailscale.com/download</b>, install it and sign in. 2. On your phone: install the Tailscale app from the App Store / Play Store
+          and sign in with the SAME account. 3. Turn on "Use from anywhere with Tailscale" above. 4. On the phone open the
+          Tailscale address shown above (starts with 100.). Only your own devices can reach it.</p></details>
+        <h3 class="insp-h">Notifications on this device</h3>
+        <label class="check"><input type="checkbox" data-note="clip" checked> New clip ready</label>
+        <label class="check"><input type="checkbox" data-note="rec" checked> Recording started</label>
+        <label class="check"><input type="checkbox" data-note="attn" checked> Something needs you</label>
+        <button id="noteAsk" class="btn small" type="button">Turn on notifications</button> <span id="noteMsg" class="muted small"></span>
+      </div>
       <div class="card" id="soundCard">
         <h2>Sounds</h2>
         <p class="explain">A soft chime when a new clip is ready. Off unless you turn it on.</p>
@@ -747,6 +775,14 @@
     <span id="sbSaved" class="sbitem muted">All changes saved</span>
   </footer>
   </div>
+  <nav id="tabbar" class="tabbar" aria-label="Main">
+    <button data-tab="home" type="button"><span class="ti" data-i="home"></span>Home</button>
+    <button data-tab="library" type="button"><span class="ti" data-i="library"></span>Clips</button>
+    <button data-tab="review" type="button"><span class="ti" data-i="review"></span>Review<span id="tabReviewCount" class="navcount hidden"></span></button>
+    <button data-tab="streamers" type="button"><span class="ti" data-i="streamers"></span>Streamers</button>
+    <button data-tab="more" type="button"><span class="ti" data-i="advanced"></span>More</button>
+  </nav>
+  <div id="moreSheet" class="sheet hidden" role="dialog" aria-label="More pages"><div class="sheetcard"><div id="moreList"></div></div></div>
 </div>
 
 <!-- Confirm dialog -->

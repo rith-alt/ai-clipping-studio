@@ -147,13 +147,16 @@ def on_bad(e):
 
 
 # ---------------- security ----------------
-OPEN_PATHS = {"/", "/api/state", "/api/setup", "/api/login", "/api/ping", "/favicon.ico"}
+OPEN_PATHS = {"/", "/api/state", "/api/setup", "/api/login", "/api/ping", "/favicon.ico", "/sw.js", "/manifest.webmanifest"}
 
 
 @app.before_request
 def guard():
-    if request.host not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
-        abort(403)                                  # blocks DNS-rebinding tricks
+    import remote
+    if not remote.allowed_host(request.host, PORT):
+        abort(403)                                  # blocks DNS-rebinding tricks (IP / localhost / *.ts.net only)
+    if not remote.allowed_client(request.remote_addr):
+        abort(403)                                  # phone access only from the home network / Tailscale, when ON
     if request.path.startswith("/static/") or request.path in OPEN_PATHS:
         if request.method == "POST" and request.path != "/api/setup" and request.path != "/api/login":
             abort(405)
@@ -171,7 +174,7 @@ def guard():
 
 def check_same_origin():
     origin = request.headers.get("Origin")
-    if origin and origin not in (f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"):
+    if origin and origin != f"http://{request.host}" and origin not in (f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"):
         abort(403)
 
 
@@ -243,17 +246,18 @@ def setup():
 
 @app.post("/api/login")
 def login():
-    if time.time() < failed_logins["until"]:
-        return bad(f"Too many wrong tries. Wait {int(failed_logins['until'] - time.time()) + 1} seconds.", 429)
+    import remote
+    ip = request.remote_addr or "?"
+    wait = remote.login_blocked(ip)
+    if wait:
+        return bad(f"Too many wrong tries from this device. Wait {wait + 1} seconds.", 429)
     d = body()
     h = store.get_setting("pw_hash")
     if not h or not isinstance(d.get("password"), str) or not check_password_hash(h, d["password"]):
-        failed_logins["count"] += 1
-        if failed_logins["count"] >= 5:
-            failed_logins.update(count=0, until=time.time() + 60)
+        remote.login_failed(ip)
         time.sleep(0.5)
         return bad("Wrong password.", 401)
-    failed_logins["count"] = 0
+    remote.login_ok(ip)
     start_session()
     return ok(csrf=session["csrf"])
 
@@ -1372,6 +1376,39 @@ def review_clip(cid):
     return ok()
 
 
+@app.get("/api/remote")
+def get_remote():
+    import remote
+    return ok(**remote.status(PORT))
+
+
+@app.put("/api/remote")
+def put_remote():
+    """'Use from my phone (same Wi-Fi)' / 'Use from anywhere with Tailscale' switches (both OFF by default)."""
+    import remote
+    d = body()
+    for k in ("remote_lan", "remote_tailscale"):
+        if k in d:
+            store.set_setting(k, bool(d[k]))
+    res = remote.apply(app, PORT)
+    store.log_recovery("job", f"Phone access: same Wi-Fi {'ON' if remote.settings()['remote_lan'] else 'OFF'}, "
+                              f"Tailscale {'ON' if remote.settings()['remote_tailscale'] else 'OFF'}.")
+    return ok(**remote.status(PORT), problems=res["problems"])
+
+
+@app.get("/sw.js")
+def service_worker():
+    """App-shell service worker (only the page, script, styles, fonts, icons; never clips or data)."""
+    r = send_file(Path(__file__).parent / "static" / "sw.js", mimetype="text/javascript", max_age=0)
+    r.headers["Service-Worker-Allowed"] = "/"
+    return r
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return send_file(Path(__file__).parent / "static" / "manifest.webmanifest", mimetype="application/manifest+json", max_age=3600)
+
+
 @app.get("/api/viralfx")
 def get_viralfx():
     import viralfx
@@ -2131,6 +2168,8 @@ def main():
         return
     try:
         server = make_server(HOST, PORT, app, threaded=True)
+        import remote
+        remote.apply(app, PORT)                   # phone access listeners, only if the owner switched them ON
     except OSError:
         print(f"Port {PORT} is used by another program. Close it or set CLIPSTUDIO_PORT to another number.")
         sys.exit(1)

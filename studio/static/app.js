@@ -133,6 +133,7 @@ function go(p) {
   $$(".nav").forEach((b) => b.classList.toggle("active", b.dataset.page === p));
   $$(".page").forEach((s) => s.classList.toggle("active", s.id === "page-" + p));
   if ($("#pageTitle")) $("#pageTitle").textContent = pageName(p);
+  if (typeof tabSync === "function") tabSync(p);
   clearInterval(timers.sys); clearInterval(timers.live); clearInterval(timers.livepage); clearInterval(timers.av);
   updateNotice();
   if (p === "autovod") { loadAutoVod(true); timers.av = setInterval(() => loadAutoVod(false), 3000); }
@@ -151,12 +152,12 @@ function go(p) {
   if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
   if (p === "settings" && $("#doctorCard").parentElement.id === "toolsSlot") $("#updApply").closest(".card").after($("#doctorCard"));
   if (["system", "old", "tools"].includes(p)) setAdv(true);
-  if (p === "settings") { loadFx(); loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
+  if (p === "settings") { loadRemote(); loadFx(); loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
 }
 $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
 
 // ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
-const SET_TAB = { "Clip style": "clips", "Sounds": "general", "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
+const SET_TAB = { "Use from your phone": "general", "Clip style": "clips", "Sounds": "general", "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
   "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
   "Captions": "captions", "Moment words": "advanced",
   "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
@@ -372,7 +373,8 @@ async function statusTick() {
     $("#sbRec").innerHTML = d.recording.length ? `<span class="recdot"></span>Recording ${esc(listNames(d.recording))}` : "";
     if (d.load) { $("#sbLoad").textContent = d.load.level === "busy" ? "PC busy" : d.load.level === "working" ? "Making clips" : "PC has room";
       $("#sbLoad").className = "sbitem load-" + d.load.level; $("#sbLoad").title = d.load.text; }
-    setCount($("#navReviewCount"), d.needs_review);
+    setCount($("#navReviewCount"), d.needs_review); setCount($("#tabReviewCount"), d.needs_review);
+    noteCheck(d);
   } catch {}
 }
 setInterval(() => { if (CSRF) statusTick(); }, 15000);
@@ -836,6 +838,87 @@ async function fxInspector(rootId) {
     try { await api(`/api/clips/${rootId}/fx`, { method: "PUT", body: b }); markSaved(); } catch (err) { toast(err.message, true); }
   }));
 }
+
+// ---------- phone: tab bar, More sheet, swipe on Review, phone access, notifications ----------
+$$(".ti").forEach((s) => (s.innerHTML = svgI(s.dataset.i)));
+$$("#tabbar button").forEach((b) => (b.onclick = () => {
+  if (b.dataset.tab === "more") { openMore(); return; }
+  go(b.dataset.tab);
+}));
+function tabSync(p) { $$("#tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.tab === p || (b.dataset.tab === "more" && !["home", "library", "review", "streamers"].includes(p)))); }
+function openMore() {
+  const items = [...document.querySelectorAll(".nav[data-page]")].filter((b) => !["home", "library", "review", "streamers"].includes(b.dataset.page));
+  $("#moreList").innerHTML = items.map((b) => `<button class="morebtn" data-p="${b.dataset.page}" type="button">${svgI(b.dataset.page)}<span>${esc(b.querySelector(".lbl").textContent)}</span></button>`).join("")
+    + '<button class="morebtn" data-p="__palette" type="button">' + svgI("advanced") + '<span>Search actions</span></button>';
+  $$("#moreList .morebtn").forEach((x) => (x.onclick = () => { closeMore(); x.dataset.p === "__palette" ? openPalette() : go(x.dataset.p); }));
+  $("#moreSheet").classList.remove("hidden");
+}
+function closeMore() { $("#moreSheet").classList.add("hidden"); }
+$("#moreSheet").addEventListener("click", (e) => { if (e.target.id === "moreSheet") closeMore(); });
+// swipe on Review: right = Post it, left = Skip (Undo bar as usual)
+(() => {
+  const box = $("#rvBox"); let x0 = null, y0 = null, dx = 0;
+  box.addEventListener("touchstart", (e) => { if (e.target.closest("input, textarea, select, video, button")) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (x0 == null) return;
+    dx = e.touches[0].clientX - x0;
+    if (Math.abs(e.touches[0].clientY - y0) > Math.abs(dx)) return;
+    box.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`;
+    box.classList.toggle("swipe-post", dx > 60); box.classList.toggle("swipe-skip", dx < -60);
+  }, { passive: true });
+  box.addEventListener("touchend", () => {
+    if (x0 == null) return;
+    box.style.transform = ""; box.classList.remove("swipe-post", "swipe-skip");
+    if (dx > 90) rvAct("post"); else if (dx < -90) rvAct("skip");
+    x0 = null;
+  });
+})();
+async function loadRemote() {
+  let d; try { d = await api("/api/remote"); } catch { return; }
+  $("#remLan").checked = d.remote_lan; $("#remTs").checked = d.remote_tailscale;
+  const lines = [];
+  if (!d.remote_lan && !d.remote_tailscale) lines.push('<p class="muted small">Only this PC can open the studio right now.</p>');
+  if (d.remote_lan && !d.addresses.lan.length) lines.push('<p class="warn-text small">No home-network address found. Is this PC on Wi-Fi or a cable?</p>');
+  if (d.remote_tailscale && !d.addresses.tailscale.length) lines.push('<p class="warn-text small">Tailscale is not running on this PC (no 100.x address). See the steps below.</p>');
+  for (const u of d.urls) {
+    let svg = "";
+    try { const q = qrcode(0, "M"); q.addData(u); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch {}
+    lines.push(`<div class="remurl"><div class="qr">${svg}</div><div><b>${esc(u)}</b><p class="muted small">Scan with the phone camera, or type this address in the phone's browser. Then log in with your password.
+      To get an app icon: browser menu &rarr; <b>Add to Home Screen</b>.</p></div></div>`);
+  }
+  $("#remInfo").innerHTML = lines.join("");
+}
+for (const id of ["#remLan", "#remTs"]) $(id).onchange = async () => {
+  try { const d = await api("/api/remote", { method: "PUT", body: { remote_lan: $("#remLan").checked, remote_tailscale: $("#remTs").checked } });
+    if (d.problems && d.problems.length) toast(`Could not listen on: ${d.problems.join("; ")}`, true); markSaved(); }
+  catch (err) { toast(err.message, true); }
+  loadRemote();
+};
+// notifications (where the phone / browser allows it: on the PC itself, or over Tailscale HTTPS)
+const noteOn = (k) => { try { return localStorage.getItem(`cs_note_${k}`) !== "0"; } catch { return true; } };
+$$("[data-note]").forEach((x) => { x.checked = noteOn(x.dataset.note); x.onchange = () => { try { localStorage.setItem(`cs_note_${x.dataset.note}`, x.checked ? "1" : "0"); } catch {} }; });
+function noteSupport() {
+  if (!("Notification" in window)) return "This browser has no notifications.";
+  if (!window.isSecureContext) return "Phones only allow notifications on a secure (https) address. On the same Wi-Fi the studio uses plain http, so notifications work on the PC itself, or on the phone through Tailscale's https address (tailscale serve).";
+  return "";
+}
+$("#noteAsk").onclick = async () => {
+  const why = noteSupport(); if (why) { $("#noteMsg").textContent = why; return; }
+  const r = await Notification.requestPermission(); $("#noteMsg").textContent = r === "granted" ? "Notifications are on." : "Notifications were not allowed.";
+};
+const noteSeen = { clip: null, rec: null, attn: null };
+function notify(kind, title, body) {
+  if (!noteOn(kind) || noteSupport() || Notification.permission !== "granted") return;
+  try { new Notification(title, { body, icon: "/static/icons/icon-192.png", tag: `cs-${kind}` }); } catch {}
+}
+function noteCheck(d) {
+  if (noteSeen.clip != null && d.needs_review > noteSeen.clip) notify("clip", "New clip ready", `${d.needs_review - noteSeen.clip} new clip(s) to review.`);
+  const recNow = (d.recording || []).join(",");
+  if (noteSeen.rec != null && recNow && recNow !== noteSeen.rec) notify("rec", "Recording started", listNames(d.recording));
+  if (noteSeen.attn != null && d.attention.length > noteSeen.attn) notify("attn", "Something needs you", d.attention[0] ? d.attention[0].text : "");
+  noteSeen.clip = d.needs_review; noteSeen.rec = recNow; noteSeen.attn = d.attention.length;
+}
+if (window.isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 // ---------- Home ----------
 function setAdv(open) {

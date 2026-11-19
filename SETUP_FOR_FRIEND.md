@@ -32,6 +32,14 @@ That is all. You do not install or download anything else by hand.
 - Past YouTube videos (only with permission): `yt-dlp.exe` from https://github.com/yt-dlp/yt-dlp/releases into
   `<setup folder>\tools\`.
 
+## Use it from your phone (optional)
+Settings > General > "Use from your phone". Both switches are OFF until you turn them on; the PC still does the work.
+- Same Wi-Fi: tick "Use from my phone (same Wi-Fi)", scan the QR code with the phone, log in with your password,
+  then browser menu > "Add to Home Screen" for a Clipping Studio icon. If the phone cannot open it, on the PC allow
+  python on PRIVATE networks when Windows asks (Settings shows exactly where).
+- From anywhere (free Tailscale): install Tailscale on the PC (tailscale.com/download) and the Tailscale app on the
+  phone, sign in with the same account on both, tick "Use from anywhere with Tailscale", open the 100.x address.
+
 ## Updates
 Updates install automatically every time you start the studio (before it opens, so never while it records). Turn
 this off in Settings -> Updates. Every update backs up your database, tests the new version on a copy of your data,
