@@ -60,7 +60,7 @@ $("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }
 
 function enterApp() {
   $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
-  go(page); pollJobs();
+  go(page); pollJobs(); statusTick();
   // first start only: studios that already have streamers never see the guide by itself
   api("/api/home").then((d) => { if (!d.welcome_done && !d.streamers) openWelcome(); }).catch(() => {});
 }
@@ -128,6 +128,7 @@ function go(p) {
   page = p;
   $$(".nav").forEach((b) => b.classList.toggle("active", b.dataset.page === p));
   $$(".page").forEach((s) => s.classList.toggle("active", s.id === "page-" + p));
+  if ($("#pageTitle")) $("#pageTitle").textContent = pageName(p);
   clearInterval(timers.sys); clearInterval(timers.live); clearInterval(timers.livepage); clearInterval(timers.av);
   updateNotice();
   if (p === "autovod") { loadAutoVod(true); timers.av = setInterval(() => loadAutoVod(false), 3000); }
@@ -151,7 +152,7 @@ function go(p) {
 $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
 
 // ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
-const SET_TAB = { "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
+const SET_TAB = { "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
   "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
   "Captions": "captions", "Moment words": "advanced",
   "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
@@ -311,6 +312,132 @@ $("#lbForm").addEventListener("submit", (e) => { e.preventDefault(); lbCheck(); 
 $("#lbText").addEventListener("paste", () => setTimeout(lbCheck, 50));
 function openLinkBox() { go("streamers"); setTimeout(() => { $("#lbText").focus(); $("#lbText").scrollIntoView({ block: "center" }); }, 250); }
 
+// ---------- themes (Noir default, Midnight, Warm Studio): remembered in this browser ----------
+function applyTheme(t) {
+  t = ["noir", "midnight", "warm"].includes(t) ? t : "noir";
+  document.documentElement.dataset.theme = t;
+  $$(".themebtn").forEach((b) => { b.classList.toggle("on", b.dataset.themePick === t); b.setAttribute("aria-checked", String(b.dataset.themePick === t)); });
+  try { localStorage.setItem("cs_theme", t); } catch {}
+}
+$$(".themebtn").forEach((b) => (b.onclick = () => applyTheme(b.dataset.themePick)));
+(() => { let t = "noir"; try { t = localStorage.getItem("cs_theme") || "noir"; } catch {} applyTheme(t); })();
+
+// ---------- NOIR shell: icons, foldable side menu, page title, status bar ----------
+const ICON = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  streamers: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  live: '<circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
+  autovod: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  vod: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/>',
+  library: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  review: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16.5 9"/>',
+  posting: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  system: '<path d="M3 12h4l3 7 4-14 3 7h4"/>', old: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+  tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+  fold: '<path d="M15 6l-6 6 6 6"/>', undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>', star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  advanced: '<path d="M4 6h16M4 12h10M4 18h6"/>',
+};
+const svgI = (k, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k] || ""}</svg>`;
+$$(".nav[data-page]").forEach((b) => {
+  const cnt = b.querySelector(".navcount");
+  const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+  b.innerHTML = svgI(b.dataset.page) + `<span class="lbl">${esc(label)}</span>`;
+  if (cnt) b.appendChild(cnt);
+  if (!b.title) b.title = label;
+});
+$("#navAdvToggle").insertAdjacentHTML("afterbegin", svgI("advanced"));
+$("#sideToggle").innerHTML = svgI("fold"); $("#undoBtn").innerHTML = svgI("undo"); $("#redoBtn").innerHTML = svgI("redo");
+function setSide(folded) {
+  $(".shell").classList.toggle("folded", folded);
+  $("#sideToggle").setAttribute("aria-label", folded ? "Open the side menu" : "Fold the side menu");
+  try { localStorage.setItem("cs_side_folded", folded ? "1" : "0"); } catch {}
+}
+$("#sideToggle").onclick = () => setSide(!$(".shell").classList.contains("folded"));
+(() => { let f = false; try { f = localStorage.getItem("cs_side_folded") === "1"; } catch {} setSide(f); })();
+function pageName(p) {
+  const b = document.querySelector(`.nav[data-page="${p}"] .lbl`);
+  return b ? b.textContent : p;
+}
+let savedTimer = null;
+function markSaved(text = "Saved") {
+  const s = $("#savedDot"); s.textContent = text; s.classList.remove("hidden", "pop"); void s.offsetWidth; s.classList.add("pop");
+  $("#sbSaved").textContent = `All changes saved · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  clearTimeout(savedTimer); savedTimer = setTimeout(() => s.classList.add("hidden"), 2200);
+}
+async function statusTick() {
+  try {
+    const d = await api("/api/home");
+    $("#sbRec").innerHTML = d.recording.length ? `<span class="recdot"></span>Recording ${esc(listNames(d.recording))}` : "";
+    if (d.load) { $("#sbLoad").textContent = d.load.level === "busy" ? "PC busy" : d.load.level === "working" ? "Making clips" : "PC has room";
+      $("#sbLoad").className = "sbitem load-" + d.load.level; $("#sbLoad").title = d.load.text; }
+    setCount($("#navReviewCount"), d.needs_review);
+  } catch {}
+}
+setInterval(() => { if (CSRF) statusTick(); }, 15000);
+
+// ---------- empty-state illustrations (inline SVG line art, theme colours, no images) ----------
+const ART = {
+  done: '<rect x="30" y="22" width="100" height="70" rx="10"/><path d="M58 58l14 14 30-30" class="acc"/><path d="M20 104h120" class="dim"/>',
+  film: '<rect x="28" y="20" width="104" height="76" rx="10"/><path d="M28 38h104M28 78h104M46 20v18M64 20v18M82 20v18M100 20v18M118 20v18M46 78v18M64 78v18M82 78v18M100 78v18M118 78v18" class="dim"/><path d="M72 50l20 8-20 8z" class="acc"/>',
+  people: '<circle cx="62" cy="46" r="14"/><path d="M36 92c4-16 14-24 26-24s22 8 26 24"/><circle cx="104" cy="50" r="10" class="dim"/><path d="M92 92c2-10 7-16 14-17" class="dim"/><path d="M112 22l3 6 6 1-4.5 4 1 6-5.5-3-5.5 3 1-6L104 29l6-1z" class="acc"/>',
+  star: '<path d="M80 22l12 25 27 4-20 19 5 27-24-13-24 13 5-27-20-19 27-4z" class="acc"/><path d="M24 104h112" class="dim"/>',
+};
+function emptyArt(k) {
+  return `<svg class="emptyart" viewBox="0 0 160 112" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ART[k] || ART.film}</svg>`;
+}
+
+// ---------- gallery: search, filters, favourites, hover preview, selection ----------
+let favs = new Set(), libFilter = "all", selClip = null;
+async function loadFavs() { try { favs = new Set((await api("/api/favs")).ids); } catch {} }
+function galleryMatch(c) {
+  const q = ($("#libSearch")?.value || "").trim().toLowerCase();
+  if (q && ![c.title, c.display, c.streamer, c.game, c.name].some((v) => (v || "").toLowerCase().includes(q))) return false;
+  if (libFilter === "recent") return (Date.now() / 1000 - (c.created || 0)) < 86400 * 2;
+  if (libFilter === "fav") return favs.has(c.id);
+  if (libFilter === "review") return lineState(c).k === "new";
+  if (libFilter === "line") return lineState(c).k === "line" || lineState(c).k === "posted";
+  return true;
+}
+$$(".gallerybar .chip").forEach((b) => (b.onclick = () => {
+  libFilter = b.dataset.f; $$(".gallerybar .chip").forEach((x) => x.classList.toggle("on", x === b)); renderLibrary();
+}));
+$("#libSearch").addEventListener("input", () => { clearTimeout(timers.libq); timers.libq = setTimeout(renderLibrary, 180); });
+function wireGallery() {
+  $$("#libGrid .clip").forEach((card) => {
+    const id = Number(card.dataset.id), ph = card.querySelector(".thumbbox");
+    const star = document.createElement("button");
+    star.type = "button"; star.className = "star" + (favs.has(id) ? " on" : "");
+    star.setAttribute("aria-label", favs.has(id) ? "Remove from favourites" : "Add to favourites"); star.innerHTML = svgI("star");
+    star.onclick = async (e) => {
+      e.stopPropagation();
+      const on = !favs.has(id);
+      try { favs = new Set((await api(`/api/clips/${id}/fav`, { method: "POST", body: { on } })).ids);
+        star.classList.toggle("on", on); star.setAttribute("aria-label", on ? "Remove from favourites" : "Add to favourites"); markSaved(on ? "Starred" : "Saved"); }
+      catch (err) { toast(err.message, true); }
+    };
+    ph.appendChild(star);
+    let hv = null;                                     // hover-to-preview: a silent loop after a short pause
+    ph.addEventListener("mouseenter", () => {
+      if (ph.querySelector("video[controls]")) return;
+      hv = setTimeout(() => {
+        const v = document.createElement("video");
+        v.muted = true; v.loop = true; v.playsInline = true; v.preload = "auto"; v.className = "hoverprev"; v.src = `/media/${ph.dataset.id}#t=1`;
+        v.addEventListener("loadeddata", () => v.classList.add("on"));
+        ph.appendChild(v); v.play().catch(() => {});
+      }, 280);
+    });
+    ph.addEventListener("mouseleave", () => { clearTimeout(hv); ph.querySelectorAll("video.hoverprev").forEach((v) => { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }); });
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, input, select, textarea, details, video, label")) return;
+      selClip = selClip === id ? null : id;
+      $$("#libGrid .clip").forEach((x) => x.classList.toggle("selected", Number(x.dataset.id) === selClip));
+    });
+    if (selClip === id) card.classList.add("selected");
+  });
+}
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
@@ -391,7 +518,7 @@ async function loadPosting() {
     $("#postCount").textContent = n ? `${plural(n, "clip")} in your posting line.` : "Your posting line is empty. Press \"Post it\" on a clip in Review.";
   } catch (err) { $("#postCount").textContent = `Could not count the clips in your posting line (${err.message}). Try opening this page again.`; }
 }
-$("#postOpenLib").onclick = () => { go("library"); $("#libOnlyApproved").checked = true; $("#libOnlyApproved").dispatchEvent(new Event("change")); };
+$("#postOpenLib").onclick = () => { go("library"); setTimeout(() => document.querySelector(".chip[data-f=line]").click(), 50); };
 $("#postSheet").onclick = () => $("#sheetBtn").click();
 $("#postPaste").onclick = () => $("#pasteBtn").click();
 
@@ -414,7 +541,7 @@ async function loadStreamers(force) {
   const active = all.filter((s) => !s.archived && match(s)), arch = all.filter((s) => s.archived && match(s));
   $("#streamerCount").textContent = `${active.length} active${arch.length ? `, ${arch.length} archived` : ""}`;
   $("#streamerGrid").innerHTML = (adding ? streamerForm({}, d) : "") + active.map((s) => streamerForm(s, d)).join("")
-    + (!active.length && !adding ? '<div class="empty"><p><b>No streamers yet.</b></p><p class="muted">Type a streamer\'s name or paste a link in the box above. That is all it takes.</p></div>' : "");
+    + (!active.length && !adding ? '<div class="empty">' + emptyArt("people") + '<p><b>No streamers yet.</b></p><p class="muted">Type a streamer\'s name or paste a link in the box above. That is all it takes.</p></div>' : "");
   $$("#streamerGrid .card").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
   $("#archivedGrid").innerHTML = arch.map((s) => streamerForm(s, d)).join("");
   $("#archivedBox").classList.toggle("hidden", !arch.length);
@@ -725,6 +852,7 @@ async function cancelJob(id) {
 // ---------- library ----------
 let libClips = [], libChannels = [];
 async function loadLibrary() {
+  if (!favs.size) await loadFavs();
   if (!libClips.length) $("#libGrid").innerHTML = '<div class="skelcard tall"></div>'.repeat(6);
   const d = await api("/api/clips").catch((e) => toast(e.message, true));
   if (!d) return;
@@ -736,14 +864,14 @@ async function loadLibrary() {
 }
 function renderLibrary() {
   const only = $("#libOnlyReview").checked, chf = $("#libChannel").value, onlyAp = $("#libOnlyApproved").checked;
-  const list = libClips.filter((c) => !c.merged_into && (!only || (c.review !== "reviewed" && c.review !== "rejected")) &&
+  const list = libClips.filter((c) => !c.merged_into && galleryMatch(c) && (!only || (c.review !== "reviewed" && c.review !== "rejected")) &&
     (!onlyAp || c.approved_post || c.review === "reviewed") &&
     (chf === "all" || (chf === "unsorted" ? !c.channel : String(c.channel) === chf)));
   if ($("#libSort").value === "score") {           // best post-worthy score first; not scored yet at the end
     list.sort((a, b) => (b.pw_score ?? -1) - (a.pw_score ?? -1) || b.id - a.id);
   }
   $("#libGrid").innerHTML = list.length ? list.map(clipCard).join("")
-    : `<div class="empty"><p>${libClips.length ? (onlyAp ? "No clips are ticked “Ready to post” yet." : "No clips need review right now.") : "No clips yet."}</p>
+    : `<div class="empty">${emptyArt(libFilter === "fav" ? "star" : "film")}<p>${libClips.length ? (libFilter === "fav" ? "No favourites yet. Press the ★ on a clip to keep it here." : onlyAp ? "No clips are ticked “Ready to post” yet." : "No clips need review right now.") : "No clips yet."}</p>
        <p class="muted">${libClips.length ? "Untick the filters above to see all clips." : "Add a streamer and turn on Live clipping, or clip a video yourself."}</p>
        ${libClips.length ? "" : '<button class="btn primary" type="button" data-go="vod">Clip a video</button>'}</div>`;
   $$("#libGrid [data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
@@ -778,6 +906,7 @@ function renderLibrary() {
   }));
   $$(".clip .unlinebtn").forEach((b) => (b.onclick = () => unline(Number(b.closest(".clip").dataset.id))));
   $$(".clip").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
+  wireGallery();
 }
 // Card thumbnails are made in the background (one at a time, when RAM is free); swap them in when ready.
 function pollCardThumbs() {
@@ -909,7 +1038,7 @@ async function loadReview() {
 async function showReview() {
   const box = $("#rvBox");
   $("#rvCount").textContent = rv.ids.length ? `${rv.i + 1} of ${rv.ids.length} need review` : "";
-  if (!rv.ids.length) { box.innerHTML = '<div class="empty"><p class="emptyicon">✓</p><p><b>All caught up!</b></p><p class="muted">New clips show up here by themselves. Want more? Add a streamer or clip a video.</p><button class="btn primary" type="button" id="rvEmptyGo">Add a link or a name</button></div>'; $("#rvEmptyGo").onclick = openLinkBox; return; }
+  if (!rv.ids.length) { box.innerHTML = '<div class="empty">' + emptyArt("done") + '<p><b>All caught up!</b></p><p class="muted">New clips show up here by themselves. Want more? Add a streamer or clip a video.</p><button class="btn primary" type="button" id="rvEmptyGo">Add a link or a name</button></div>'; $("#rvEmptyGo").onclick = openLinkBox; return; }
   const id = rv.ids[rv.i];
   box.dataset.id = id;
   if (!box.querySelector(".rvgrid")) box.innerHTML = '<div class="rvgrid"><div class="skelcard tall"></div><div><div class="skel"></div><div class="skel"></div><div class="skel short"></div></div></div>';
@@ -1691,7 +1820,7 @@ function drawFace() {
   const W = fc.width, H = fc.height, b = face.box;
   fctx.clearRect(0, 0, W, H);
   if (!face.img) {
-    fctx.fillStyle = "#9a9ab0"; fctx.font = `${Math.round(W / 30)}px Segoe UI`; fctx.textAlign = "center";
+    fctx.fillStyle = "var(--muted)"; fctx.font = `${Math.round(W / 30)}px Segoe UI`; fctx.textAlign = "center";
     fctx.fillText("No frame yet. Press Get frame.", W / 2, H / 2);
   } else {
     fctx.drawImage(face.img, 0, 0);
@@ -1699,7 +1828,7 @@ function drawFace() {
       fctx.fillStyle = "rgba(0,0,0,.5)";
       fctx.fillRect(0, 0, W, b.y * H); fctx.fillRect(0, (b.y + b.h) * H, W, H);
       fctx.fillRect(0, b.y * H, b.x * W, b.h * H); fctx.fillRect((b.x + b.w) * W, b.y * H, W, b.h * H);
-      fctx.strokeStyle = "#8b5cf6"; fctx.lineWidth = Math.max(2, W / 400); fctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
+      fctx.strokeStyle = "var(--gold)"; fctx.lineWidth = Math.max(2, W / 400); fctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
     }
   }
   drawPreview();
@@ -1728,14 +1857,14 @@ function drawPreview() {
   else {
     fit(b.x * IW, b.y * IH, b.w * IW, b.h * IH, 0, 0, PW, top, false);
     fit(0, 0, IW, IH, 0, top, PW, PH - top, face.lay.gameplay === "crop");
-    pctx.fillStyle = "#8b5cf6"; pctx.fillRect(0, top - 1, PW, 2);
+    pctx.fillStyle = "var(--gold)"; pctx.fillRect(0, top - 1, PW, 2);
   }
   const split = mode === "split" && b;
   const hy = !split ? PH * 0.12 : face.lay.hook_pos === "facecam_top" ? 40 * s : top - 14 * s - 72 * s;
   pctx.fillStyle = "rgba(255,255,255,.85)"; pctx.fillRect(PW * 0.22, hy, PW * 0.56, 72 * s);
   pctx.fillStyle = "#000"; pctx.font = "bold 9px Segoe UI"; pctx.textAlign = "center"; pctx.fillText("HOOK (first 3 s)", PW / 2, hy + 72 * s * 0.65);
-  pctx.setLineDash([4, 3]); pctx.strokeStyle = "#fcd34d"; pctx.strokeRect(6, 1300 * s, PW - 12, 300 * s); pctx.setLineDash([]);
-  pctx.fillStyle = "#fcd34d"; pctx.fillText("captions (later)", PW / 2, 1300 * s + 34);
+  pctx.setLineDash([4, 3]); pctx.strokeStyle = "var(--amber)"; pctx.strokeRect(6, 1300 * s, PW - 12, 300 * s); pctx.setLineDash([]);
+  pctx.fillStyle = "var(--amber)"; pctx.fillText("captions (later)", PW / 2, 1300 * s + 34);
   if (mode === "split" && !b) pctx.fillText("No box: Blurred layout", PW / 2, 14);
 }
 

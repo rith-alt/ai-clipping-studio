@@ -1293,6 +1293,22 @@ def review_clip(cid):
     return ok()
 
 
+@app.get("/api/favs")
+def get_favs():
+    return ok(ids=store.get_setting("fav_clips", []) or [])
+
+
+@app.post("/api/clips/<int:cid>/fav")
+def fav_clip(cid):
+    """Star / un-star a clip in the gallery (a list in the settings; files are not touched)."""
+    clip_or_404(cid)
+    favs = [int(x) for x in (store.get_setting("fav_clips", []) or [])]
+    on = bool(body().get("on"))
+    favs = sorted(set(favs) | {cid}) if on else [x for x in favs if x != cid]
+    store.set_setting("fav_clips", favs)
+    return ok(ids=favs)
+
+
 @app.post("/api/clips/<int:cid>/approved")
 def approve_post_clip(cid):
     """'Approved to post' tick box. Rewrites Approved to post\\queue.csv. Never posts anything."""

@@ -78,6 +78,16 @@ NotoSansBengali-Bold, NotoSansGujarati-Bold, NotoSansGurmukhi-Bold, NotoNaskhAra
   f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d. Stored in %USERPROFILE%\ClipStudio\tools\.
   Used only for YouTube videos the user has permission to clip.
 
+## Interface fonts: Inter and Playfair Display (SIL Open Font License 1.1, bundled, no internet needed)
+Stored in `studio/static/fonts/` with their licence texts (`Inter-OFL.txt`, `PlayfairDisplay-OFL.txt`). Copied unchanged
+on 2026-11-19 from the official Google Fonts repository (github.com/google/fonts, commit 0b58fb37), files
+`ofl/inter/Inter[opsz,wght].ttf` and `ofl/playfairdisplay/PlayfairDisplay[wght].ttf`.
+- Inter (variable): Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
+  SHA-256 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031
+- Playfair Display (variable): Copyright 2017 The Playfair Display Project Authors
+  (https://github.com/clauseggers/Playfair-Display), Reserved Font Name "Playfair Display" (used unmodified).
+  SHA-256 c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6
+
 ## Tools downloaded by ClipStudio-Setup.bat (not bundled, not in the Git repository)
 The setup downloads each file from its official source, checks the SHA-256 below (the publisher's own checksum where
 one is published) and unpacks it into `<setup folder>\tools\`. Nothing is installed into Windows. Each tool keeps its

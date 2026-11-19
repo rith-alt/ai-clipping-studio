@@ -23,7 +23,8 @@
 
 <div id="shell" class="shell hidden">
   <aside class="side">
-    <div class="brand"><span class="dot"></span>Clipping Studio</div>
+    <div class="brand"><span class="dot"></span><span class="lbl">Clipping Studio</span></div>
+    <div class="brandline">Every moment, precisely captured.</div>
     <nav>
       <button data-page="home" class="nav active">Home</button>
       <div class="navgroup">Streamers</div>
@@ -48,13 +49,19 @@
     <button id="logout" class="btn ghost small">Log out</button>
   </aside>
 
-  <main>
-    <!-- Queue status bar -->
-    <div id="queuebar" class="queuebar">
-      <span id="qdot" class="qdot"></span>
-      <span id="qtext">Nothing running right now</span>
-      <button id="qcancel" class="btn ghost small hidden">Cancel</button>
+  <div class="workspace">
+  <header id="topbar" class="topbar">
+    <button id="sideToggle" class="iconbtn" type="button" aria-label="Fold the side menu" title="Fold the side menu"></button>
+    <div class="crumbs"><span class="proj">Clipping Studio</span><span class="sep">/</span><h2 id="pageTitle">Home</h2></div>
+    <span id="savedDot" class="saved hidden" aria-live="polite">Saved</span>
+    <div class="topacts">
+      <button id="undoBtn" class="iconbtn" type="button" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled></button>
+      <button id="redoBtn" class="iconbtn" type="button" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled></button>
+      <button id="paletteBtn" class="btn ghost small" type="button" title="Search actions (Ctrl+K)">Search <kbd>Ctrl K</kbd></button>
+      <button id="exportBtn" class="btn primary" type="button" title="Export the selected clip">Export</button>
     </div>
+  </header>
+  <main>
 
     <!-- Home -->
     <section id="page-home" class="page active">
@@ -320,10 +327,20 @@
     <section id="page-library" class="page">
       <div class="head"><div><h1>Library</h1><p class="muted">All your clips, best first. Press a picture to play it.
         Nothing is posted until you press "Post it".</p></div></div>
+      <div class="row filterbar gallerybar">
+          <input id="libSearch" class="search" type="search" placeholder="Search clips: title, streamer, game..." aria-label="Search clips">
+          <div class="chips" role="tablist" aria-label="Filter clips">
+            <button class="chip on" data-f="all" type="button">All</button>
+            <button class="chip" data-f="recent" type="button">Recent</button>
+            <button class="chip" data-f="fav" type="button">★ Favourites</button>
+            <button class="chip" data-f="review" type="button">Needs a decision</button>
+            <button class="chip" data-f="line" type="button">In posting line</button>
+          </div>
+      </div>
       <div class="row filterbar">
           <label class="inline">Show <select id="libChannel"><option value="all">All channels</option></select></label>
-          <label class="check"><input type="checkbox" id="libOnlyReview"> Only clips that need review</label>
-          <label class="check"><input type="checkbox" id="libOnlyApproved"> Only clips in the posting line</label>
+          <label class="check hidden"><input type="checkbox" id="libOnlyReview"> Only clips that need review</label>
+          <label class="check hidden"><input type="checkbox" id="libOnlyApproved"> Only clips in the posting line</label>
           <label class="inline">Sort <select id="libSort"><option value="score">Best moments first</option><option value="new">Newest first</option></select></label>
           <button id="refreshLib" class="btn">Refresh</button>
           <details class="headmore"><summary class="btn">More</summary><div class="headmenu">
@@ -393,6 +410,15 @@
         <button class="tab" data-stab="updates" type="button" role="tab">Updates</button>
         <button class="tab" data-stab="advanced" type="button" role="tab">Advanced</button>
         <label class="check advtoggle" title="Shows the exact numbers (seconds, MB, limits). Most people never need them."><input type="checkbox" id="showAdv"> Show advanced</label>
+      </div>
+      <div class="card" id="themeCard">
+        <h2>Look</h2>
+        <p class="explain">The colours of the studio. Your choice is remembered on this PC.</p>
+        <div class="themes" role="radiogroup" aria-label="Theme">
+          <button class="themebtn" data-theme-pick="noir" type="button" role="radio"><span class="sw noir"></span>Noir</button>
+          <button class="themebtn" data-theme-pick="midnight" type="button" role="radio"><span class="sw midnight"></span>Midnight</button>
+          <button class="themebtn" data-theme-pick="warm" type="button" role="radio"><span class="sw warm"></span>Warm Studio</button>
+        </div>
       </div>
       <div class="card" id="welcomeCard">
         <h2>Welcome guide</h2>
@@ -643,6 +669,16 @@
       </form>
     </section>
   </main>
+  <footer id="queuebar" class="statusbar">
+    <span id="qdot" class="qdot"></span>
+    <span id="qtext">Nothing running right now</span>
+    <button id="qcancel" class="btn ghost small hidden">Cancel</button>
+    <span class="sbsep"></span>
+    <span id="sbRec" class="sbitem" title="Recording now"></span>
+    <span id="sbLoad" class="sbitem" title="How busy your PC is"></span>
+    <span id="sbSaved" class="sbitem muted">All changes saved</span>
+  </footer>
+  </div>
 </div>
 
 <!-- Confirm dialog -->
