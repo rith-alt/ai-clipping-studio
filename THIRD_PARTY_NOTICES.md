@@ -78,6 +78,26 @@ NotoSansBengali-Bold, NotoSansGujarati-Bold, NotoSansGurmukhi-Bold, NotoNaskhAra
   f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d. Stored in %USERPROFILE%\ClipStudio\tools\.
   Used only for YouTube videos the user has permission to clip.
 
-## Other programs the studio calls (installed separately, not bundled)
-FFmpeg (LGPL/GPL, ffmpeg.org), Streamlink (BSD-2-Clause), Node.js (MIT), TwitchDownloaderCLI (MIT,
-github.com/lay295/TwitchDownloader), Flask (BSD-3-Clause), psutil (BSD-3-Clause), pywebview (BSD-3-Clause).
+## Tools downloaded by ClipStudio-Setup.bat (not bundled, not in the Git repository)
+The setup downloads each file from its official source, checks the SHA-256 below (the publisher's own checksum where
+one is published) and unpacks it into `<setup folder>\tools\`. Nothing is installed into Windows. Each tool keeps its
+own licence files inside its folder.
+
+| Tool (version) | Licence | Official source | SHA-256 of the download |
+|---|---|---|---|
+| MinGit 2.56.1 64-bit (Git for Windows, incl. Git Credential Manager) | GPL-2.0 (Git); MIT (Git Credential Manager) | https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1 | `4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd` (GitHub release digest) |
+| Python 3.13.17 (official "python" package on nuget.org, published by the Python core team) | PSF License 2.0 | https://www.nuget.org/packages/python/3.13.17 | `dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5` (NuGet publishes SHA-512; checked equal) |
+| FFmpeg 9.0.2 full build (gyan.dev, linked from ffmpeg.org) | GPL-3.0 (this build includes GPL libraries such as x264) | https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2 | `759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b` (GitHub release digest) |
+| Streamlink 8.6.3-1 portable (py315-x86_64) | BSD-2-Clause (Streamlink); bundled Python and packages keep their own licences | https://github.com/streamlink/windows-builds/releases/tag/8.6.3-1 | `3b1f1470d4b135080a8107ca2917379ca3ff5acadbcdc215568b79eea1450497` (GitHub release digest) |
+| Node.js 26.13.1 LTS (win-x64 zip) | MIT (plus bundled licences, see LICENSE in the folder) | https://nodejs.org/dist/v26.13.1/ | `e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7` (nodejs.org SHASUMS256.txt) |
+| TwitchDownloaderCLI 1.56.5 (Windows x64) | MIT | https://github.com/lay295/TwitchDownloader/releases/tag/1.56.5 | `8b1b0695f2b1b6bf0d2535fab4b84032951cded8cf4078dfdf4d58e391c813a0` (GitHub release digest) |
+| whisper.cpp 1.9.5 (build b5454, whisper-bin-x64.zip) | MIT | https://github.com/ggml-org/whisper.cpp/releases/tag/b5454 | `6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb` (GitHub release digest) |
+| ggml-base.en.bin speech model (OpenAI Whisper weights converted by whisper.cpp) | MIT | https://huggingface.co/ggerganov/whisper.cpp | `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002` (Hugging Face LFS checksum) |
+| YuNet face_detection_yunet_2023mar.onnx (OpenCV model zoo) | MIT, Copyright (c) 2020 Shiqi Yu | https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` (Git LFS checksum in the repo) |
+
+Python packages installed into `.venv` from pypi.org by the setup: Flask (BSD-3-Clause), psutil (BSD-3-Clause),
+pywebview (BSD-3-Clause), Pillow (MIT-CMU), numpy (BSD-3-Clause), opencv-python-headless (Apache-2.0) and their
+dependencies (Werkzeug, Jinja2, MarkupSafe, itsdangerous, click, blinker: BSD-3-Clause; bottle: MIT; pythonnet,
+clr-loader: MIT; cffi: MIT; pycparser: BSD-3-Clause; proxy_tools: MIT; typing_extensions: PSF-2.0).
+
+Older installs that set up the tools by hand use the same programs from %USERPROFILE%\ClipStudio\ and the Windows PATH.

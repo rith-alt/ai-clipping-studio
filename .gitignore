@@ -11,6 +11,8 @@
 !/setup_studio.bat
 !/publish.bat
 !/update.bat
+!/ClipStudio-Setup.bat
+!/.gitattributes
 !/chat-clips-safe.mjs
 !/studio/
 /studio/*

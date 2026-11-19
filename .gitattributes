@@ -1,0 +1,2 @@
+# keep Windows line endings in the setup file exactly as written (it is downloaded raw from GitHub)
+ClipStudio-Setup.bat -text

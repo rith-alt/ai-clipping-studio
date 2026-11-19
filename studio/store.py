@@ -7,9 +7,11 @@ import threading
 import time
 from pathlib import Path
 
+import toolpaths   # noqa: E402  (setup tools folder first on this process's PATH)
+
 BASE = Path(__file__).resolve().parent.parent          # the clipper folder
 SCRIPT = BASE / "chat-clips-safe.mjs"
-TDL = BASE / "TwitchDownloaderCLI.exe"
+TDL = toolpaths.twitch_downloader()
 def _default_data():
     """Your data lives OUTSIDE the code folder, so updates (git pull) can never touch it. An older install that already
     has studio_data inside the code folder keeps using it (nothing is moved)."""

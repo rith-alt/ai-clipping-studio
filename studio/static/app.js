@@ -1,7 +1,7 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-let CSRF = null, page = "streamers", currentSession = null, watchJob = null, lastJobs = [];
+let CSRF = null, page = "home", currentSession = null, watchJob = null, lastJobs = [];
 const timers = {};
 
 // ---------- helpers ----------
@@ -15,11 +15,11 @@ async function api(path, opts = {}) {
   if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   if (o.method !== "GET") o.headers["X-CSRF"] = CSRF || "";
   let r;
-  try { r = await fetch(path, o); } catch { throw new Error("The app is not responding. Is it still running?"); }
+  try { r = await fetch(path, o); } catch { throw new Error("The studio is not answering. Check that its window is still open, then try again."); }
   let d = {};
   try { d = await r.json(); } catch { /* not json */ }
   if (r.status === 401 && path !== "/api/login") { showAuth(false); throw new Error("Please log in."); }
-  if (!r.ok || d.ok === false) throw new Error(d.error || `Error ${r.status}`);
+  if (!r.ok || d.ok === false) throw new Error(d.error || (r.status >= 500 ? "Something went wrong inside the studio. Try again; if it keeps happening, restart the studio." : `The studio said no (error ${r.status}). Reload the page and try again.`));
   return d;
 }
 
@@ -61,7 +61,66 @@ $("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }
 function enterApp() {
   $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
   go(page); pollJobs();
+  // first start only: studios that already have streamers never see the guide by itself
+  api("/api/home").then((d) => { if (!d.welcome_done && !d.streamers) openWelcome(); }).catch(() => {});
 }
+
+// ---------- first-run welcome guide ----------
+const wz = { step: 1, added: null, what: null };
+function openWelcome() { wz.step = 1; wz.added = null; wz.what = null; showWz(); $("#welcome").classList.remove("hidden"); }
+function showWz() {
+  $$(".wzstep").forEach((x) => x.classList.toggle("hidden", +x.dataset.step !== wz.step));
+  $$(".wzdots span").forEach((x, i) => x.classList.toggle("on", i < wz.step));
+  $("#wzStepText").textContent = `Step ${wz.step} of 5`;
+  $("#wzBack").classList.toggle("hidden", wz.step === 1 || wz.step === 5);
+  $("#wzSkip").classList.toggle("hidden", wz.step === 5);
+  $("#wzNext").textContent = wz.step === 1 ? "Let's start" : wz.step === 2 ? (wz.added ? "Next" : "Add streamer") : wz.step === 3 ? "Save and continue" : wz.step === 5 ? "Go to Home" : "Next";
+  if (wz.step === 5) {
+    const what = { live: "Live streams will be clipped by themselves.", past: "Past streams will be clipped by themselves.",
+      both: "Live and past streams will be clipped by themselves.", none: "Nothing is clipped by itself yet: start clips from the Streamers page." }[wz.what || "none"];
+    $("#wzSummary").textContent = `${wz.added ? `${wz.added} was added. ` : ""}${what} New clips show up under Review for you to check.`;
+  }
+}
+async function closeWelcome() {
+  $("#welcome").classList.add("hidden");
+  await api("/api/home/welcome", { method: "POST", body: { done: true } }).catch(() => {});
+  if (page === "home") loadHome(true);
+}
+$("#wzPlatform").onchange = () => {
+  const yt = $("#wzPlatform").value === "youtube";
+  $("#wzNameLabel").textContent = yt ? "Their YouTube channel link or @handle" : "Their Twitch name or link";
+  $("#wzName").placeholder = yt ? "for example: @MrBeast" : "for example: ishowspeed";
+};
+$("#wzSkip").onclick = closeWelcome;
+$("#wzBack").onclick = () => { wz.step = Math.max(1, wz.step - 1); showWz(); };
+$("#wzNext").onclick = async () => {
+  const btn = $("#wzNext");
+  if (wz.step === 2 && !wz.added) {
+    $("#wzErr").textContent = "";
+    if (!$("#wzName").value.trim()) { $("#wzErr").textContent = "Type the streamer's name or link first."; return; }
+    if (!$("#wzPerm").checked) { $("#wzErr").textContent = "Tick the permission box first. Without permission nothing can be clipped."; return; }
+    btn.disabled = true; btn.textContent = "Adding...";
+    try {
+      const r = await api("/api/streamers", { method: "POST", body: { platform: $("#wzPlatform").value, input: $("#wzName").value, permission: true } });
+      wz.added = (r.streamer && (r.streamer.display_name || r.streamer.username)) || $("#wzName").value.trim();
+    } catch (err) {
+      $("#wzErr").textContent = `Could not add this streamer: ${err.message}`; btn.disabled = false; showWz(); return;
+    }
+    btn.disabled = false;
+  } else if (wz.step === 3) {
+    wz.what = ($$('input[name="wzWhat"]').find((x) => x.checked) || {}).value || "none";
+    btn.disabled = true; btn.textContent = "Saving...";
+    try {
+      await api("/api/live/auto", { method: "POST", body: { on: wz.what === "live" || wz.what === "both" } });
+      await api("/api/autovod/on", { method: "POST", body: { on: wz.what === "past" || wz.what === "both" } });
+    } catch (err) {
+      $("#wzErr3").textContent = `Could not save this: ${err.message}. You can change it later on the Live clipping and Past streams pages.`;
+      btn.disabled = false; showWz(); return;
+    }
+    btn.disabled = false;
+  } else if (wz.step === 5) { closeWelcome(); go("home"); return; }
+  wz.step = Math.min(5, wz.step + 1); showWz();
+};
 
 // ---------- navigation ----------
 $$(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page)));
@@ -80,9 +139,149 @@ function go(p) {
   if (p === "library") loadLibrary();
   if (p === "review") loadReview();
   if (p === "system") { loadSystem(); timers.sys = setInterval(loadSystem, 3000); }
+  clearInterval(timers.home);
+  if (p === "home") { loadHome(true); timers.home = setInterval(() => loadHome(false), 5000); }
+  if (p === "posting") loadPosting();
+  if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
+  if (p === "settings" && $("#doctorCard").parentElement.id === "toolsSlot") $("#updApply").closest(".card").after($("#doctorCard"));
+  if (["system", "old", "tools"].includes(p)) setAdv(true);
   if (p === "settings") { loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
 }
 $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
+
+// ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
+const SET_TAB = { "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
+  "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
+  "Captions": "captions", "Words for other languages (Hindi / Hinglish)": "captions",
+  "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
+const SET_EXPLAIN = { "Start with Windows": "Open the studio by itself when you turn on your PC.",
+  "Change password": "The password you type to open the studio.",
+  "Default clip settings": "How many moments to cut from one past stream, and where clips are saved.",
+  "Clip length": "How long each clip is. \"Smart\" finds where the moment starts and ends for you.",
+  "Clip layout": "How the stream is arranged in the tall 9:16 video (the shape used by Shorts, TikTok and Reels).",
+  "Headline (first 3 seconds)": "The big text at the top of a clip that makes people stop scrolling.",
+  "Live clipping": "When a live stream gets a clip: how excited chat must be, and where recordings are saved.",
+  "Captions": "The words on screen that show what the streamer says.",
+  "Words for other languages (Hindi / Hinglish)": "Extra words the studio listens for in other languages.",
+  "Channels": "Themes for your posting accounts (for example \"GTA 6 Funny Moments\"): each has its own look, titles and hashtags.",
+  "Updates": "Get new versions of the studio.", "Headline library": "Your own list of headlines the studio can use.",
+  "PC limits": "How much of your PC the studio may use, so it stays smooth.", "Tools check": "Which helper programs this PC has." };
+const SET_HINT = {
+  clips_dir: "The folder where finished clips are saved.", clip_len_mode: "Smart is best for most clips.",
+  clip_use_speech: "Cleaner start and end; adds about half a minute per clip on a slow PC.",
+  clip_payoff_first: "Shows the best part within the first 3 seconds.", clip_loop_end: "Ends on a frame that looks like the start, so the clip loops nicely.",
+  layout: "Split needs the streamer's camera box (set on the Streamers page).", gameplay: "Crop fills the screen; full width keeps the whole game picture.",
+  hook_pos: "Where the headline sits.", caption_auto: "Recommended. The clip without captions is kept too.",
+  caption_model: "Only matters for Hindi, Telugu and other non-English streamers. Bigger = better but slower.",
+  caption_engine: "The way captions are drawn. Keep the default unless you know you want another.", caption_effect: "How the words move on screen.",
+  caption_font: "The letter style of the captions.", caption_backfill: "Adds captions to older clips when you are not using the PC.",
+  caption_color: "Colour of normal words.", caption_highlight: "Colour of the word being spoken.", caption_outline: "Border around the letters so they are easy to read.",
+  hook_engine: "How the headline is chosen.", hook_cold_open: "Starts with 2 seconds of the best moment, then plays from the beginning.",
+  hook_sfx: "Plays a short sound when the headline appears (only sounds you own).", sfx_dir: "Folder with your own sound effects.",
+  rec_dir: "Where live recordings are saved (they are big files).", live_quality: "Video quality to record, best first.",
+};
+function initSettings() {
+  $$("#page-settings > .card").forEach((card) => {
+    const h = card.querySelector("h2"), name = h ? h.textContent.trim() : "";
+    card.dataset.tab = SET_TAB[name] || "advanced";
+    if (SET_EXPLAIN[name] && !card.querySelector(".explain")) {
+      const p = document.createElement("p"); p.className = "explain"; p.textContent = SET_EXPLAIN[name];
+      (h.closest(".row") || h).after(p);
+    }
+    if (card.dataset.tab === "advanced") return;
+    card.querySelectorAll("label").forEach((lab) => {
+      const inp = lab.querySelector("input, select, textarea");
+      if (!inp) return;
+      if (inp.type === "number") lab.classList.add("adv");
+      const hint = SET_HINT[inp.name];
+      if (hint && !lab.querySelector(".hint")) { const sp = document.createElement("span"); sp.className = "hint"; sp.textContent = hint; lab.appendChild(sp); }
+    });
+    card.querySelectorAll("p.muted.small, p.small.muted").forEach((p) => { if (p.textContent.trim().length > 150) p.classList.add("adv"); });
+  });
+  setTab("general");
+}
+function setTab(t) {
+  $$("#page-settings .tab").forEach((b) => { b.classList.toggle("active", b.dataset.stab === t); b.setAttribute("aria-selected", String(b.dataset.stab === t)); });
+  $$("#page-settings > .card").forEach((c) => c.classList.toggle("hidden", c.dataset.tab !== t));
+}
+$$("#page-settings .tab").forEach((b) => (b.onclick = () => setTab(b.dataset.stab)));
+$("#showAdv").onchange = () => $("#page-settings").classList.toggle("showadv", $("#showAdv").checked);
+$("#openWelcome").onclick = () => openWelcome();
+initSettings();
+
+// ---------- Home ----------
+function setAdv(open) {
+  $("#navAdv").classList.toggle("hidden", !open);
+  $("#navAdvToggle").setAttribute("aria-expanded", String(open));
+  $("#navAdvToggle").textContent = open ? "Advanced ▾" : "Advanced ▸";
+}
+$("#navAdvToggle").onclick = () => setAdv($("#navAdv").classList.contains("hidden"));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
+const listNames = (a) => a.length <= 1 ? (a[0] || "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+function setCount(el, n) { el.textContent = n; el.classList.toggle("hidden", !n); }
+async function loadHome(first) {
+  let d;
+  try { d = await api("/api/home"); } catch (err) {
+    if (first) { $("#homeLoading").classList.remove("hidden"); $("#homeLoading").innerHTML = `<p class="err">Could not load the Home page: ${esc(err.message)}</p><p class="muted">Check that the studio window is still open, then press Try again.</p><button class="btn primary" type="button" id="homeRetry">Try again</button>`; $("#homeRetry").onclick = () => loadHome(true); }
+    return;
+  }
+  $("#homeLoading").classList.add("hidden"); $("#homeBody").classList.remove("hidden");
+  const parts = [];
+  if (!d.streamers) parts.push("You have not added any streamers yet.");
+  else if (d.auto_live || d.auto_past) parts.push(`Watching ${plural(d.allowed, "streamer")}.`);
+  else parts.push(`${plural(d.streamers, "streamer")} added. Automatic clipping is off.`);
+  if (d.recording.length) parts.push(`Recording ${listNames(d.recording)}.`);
+  else if (d.streamers) parts.push("Nobody is being recorded right now.");
+  if (d.live_not_recording.length) parts.push(`${listNames(d.live_not_recording)} ${d.live_not_recording.length === 1 ? "is" : "are"} live but not recorded.`);
+  parts.push(d.needs_review ? `${plural(d.needs_review, "clip needs", "clips need")} your review.` : "No clips are waiting for review.");
+  $("#homeNow").textContent = parts.join(" ");
+  $("#homeWork").textContent = d.working_on ? `Working on: ${d.working_on}${d.working_progress ? " - " + d.working_progress : ""}${d.waiting ? ` (${d.waiting} more waiting)` : ""}`
+    : `${plural(d.new_today, "new clip")} in the last 24 hours.`;
+  $("#homeReviewSub").textContent = d.needs_review ? `${plural(d.needs_review, "clip")} waiting` : "Nothing waiting right now";
+  setCount($("#navReviewCount"), d.needs_review);
+  $("#homeAttention").innerHTML = d.attention.length ? d.attention.map((a, i) => `<div class="attn ${a.level}">
+      <span class="attnicon" aria-hidden="true">${a.level === "red" ? "!" : "i"}</span><span class="attntext">${esc(a.text)}</span>
+      <button class="btn small ${i === 0 ? "primary" : ""}" type="button" data-i="${i}">${esc(a.fix.label)}</button></div>`).join("")
+    : '<p class="okline">All good. Nothing needs you right now.</p>';
+  $$("#homeAttention [data-i]").forEach((b) => (b.onclick = () => homeFix(d.attention[+b.dataset.i].fix, b)));
+  const onoff = (on) => on ? '<span class="pill on">ON</span>' : '<span class="pill">OFF</span>';
+  $("#homeAuto").innerHTML = `
+    <div class="autorow">${onoff(d.auto_live)}<div><b>Live clipping</b><p class="muted small">Records streamers while they are live and cuts a clip when chat gets excited.</p></div><button class="btn small" type="button" data-fix="live">Open</button></div>
+    <div class="autorow">${onoff(d.auto_past)}<div><b>Past streams</b><p class="muted small">After a stream ends, finds the best moments in it (a past stream is also called a VOD).</p></div><button class="btn small" type="button" data-fix="autovod">Open</button></div>`;
+  $$("#homeAuto [data-fix]").forEach((b) => (b.onclick = () => go(b.dataset.fix)));
+}
+async function homeFix(f, btn) {
+  if (f.action === "rerender") {
+    const n = f.clip_ids.length;
+    if (!(await confirmBox(`Re-render ${n === 1 ? "this clip" : `these ${n} clips`}? Each one gets a new copy with captions. The old files are kept. They run one at a time in the background (about 3-4 minutes each).`))) return;
+    btn.disabled = true; btn.textContent = "Adding...";
+    try {
+      const r = await api("/api/home/rerender", { method: "POST", body: { clip_ids: f.clip_ids } });
+      toast(r.queued ? `${r.queued} re-render(s) added to the queue.${r.skipped ? ` ${r.skipped} were already waiting.` : ""}` : "They are already in the queue.");
+      pollJobs();
+    } catch (err) { toast(`Could not add the re-renders: ${err.message}. Try again in a minute.`, true); btn.disabled = false; btn.textContent = f.label; }
+    return;
+  }
+  go(f.page);
+}
+$$(".bigbtn").forEach((b) => (b.onclick = () => {
+  const a = b.dataset.act;
+  if (a === "review") go("review");
+  if (a === "clipone") go("vod");
+  if (a === "addstreamer") { go("streamers"); setTimeout(() => $("#addStreamer").click(), 300); }
+}));
+
+// ---------- Ready to post ----------
+async function loadPosting() {
+  try {
+    const d = await api("/api/clips");
+    const n = (d.clips || []).filter((c) => c.approved_post && !c.merged_into).length;
+    $("#postCount").textContent = n ? `${plural(n, "clip")} approved and ready to post.` : "No approved clips yet. Approve clips on the Review page first.";
+  } catch (err) { $("#postCount").textContent = `Could not count approved clips (${err.message}). Try opening this page again.`; }
+}
+$("#postOpenLib").onclick = () => { go("library"); $("#libOnlyApproved").checked = true; $("#libOnlyApproved").dispatchEvent(new Event("change")); };
+$("#postSheet").onclick = () => $("#sheetBtn").click();
+$("#postPaste").onclick = () => $("#pasteBtn").click();
 
 // ---------- streamers ----------
 let editing = false;
@@ -92,8 +291,8 @@ async function loadStreamers(force) {
   const d = await api("/api/streamers").catch((e) => toast(e.message, true));
   if (!d) return;
   $("#checkLive").disabled = d.checking;
-  $("#checkLive").textContent = d.checking ? "Checking..." : "Check LIVE status";
-  $("#liveInfo").textContent = `Checks run one streamer at a time with streamlink, ${d.min_age}s minimum between checks of the same streamer.`;
+  $("#checkLive").textContent = d.checking ? "Checking..." : "Who is live?";
+  $("#liveInfo").textContent = "Live status is checked one streamer at a time, so it can take a minute.";
   lastStreamers = d;
   const q = ($("#sSearch")?.value || "").trim().toLowerCase(), sort = $("#sSort")?.value || "slot";
   const match = (s) => !q || [s.username, s.display_name, s.note].some((v) => (v || "").toLowerCase().includes(q));
@@ -141,16 +340,18 @@ function streamerForm(s, d) {
       <input name="input" value="${esc(input)}" placeholder="${tw ? "e.g. xqc or https://www.twitch.tv/xqc" : "e.g. @creatorname or https://www.youtube.com/@creatorname"}"></label>
     <p class="warn-text small yt-note ${tw ? "hidden" : ""}">YouTube's terms limit downloading videos without permission. Only add creators who gave you permission, and keep proof in the note. Live recording and video clipping for YouTube come in the next stage; for now the creator is saved only.</p>
     <div class="detail small">${detail}</div>
-    <div class="row tight"><label class="grow">Speech language <select name="language">${opt(langs, s.language || "en")}</select></label>
-      <label class="grow">Content <select name="content_type">${opt(d.content_types, s.content_type || "gaming")}</select></label></div>
+    <label class="check"><input type="checkbox" name="permission" ${s.permission ? "checked" : ""}> Permission confirmed <span class="muted small">(nothing is clipped until ticked)</span></label>
+    <div class="row tight"><label class="grow">Language they speak <select name="language">${opt(langs, s.language || "en")}</select></label>
+      <label class="grow">What they stream <select name="content_type">${opt(d.content_types, s.content_type || "gaming")}</select></label></div>
+    <details class="how sdetails"><summary>More options (captions, quality, layout, channel)</summary>
     <div class="row tight"><label class="grow" title="For Hindi, Telugu and other non-English speech">Caption output <select name="caption_output">${opt(d.caption_outputs, s.caption_output || "original")}</select></label>
       <label class="grow">Speech model <select name="caption_model">${opt(d.caption_model_choices, s.caption_model || "")}</select></label></div>
     ${tw ? `<label>Recording quality cap <select name="quality_cap">${opt(d.quality_caps, s.quality_cap || "")}</select></label>` : ""}
     <label title="Used when a clip has no clear signal for a special layout. A clip's own signals (reaction, crash, wide action...) still override it.">Default layout <select name="layout_default">${opt(d.layout_choices || { "": "Auto" }, s.layout_default || "")}</select></label>
     <label>Default channel (used when no channel is clearly ahead) <select name="default_channel">${opt(chans, s.default_channel ?? "")}</select></label>
-    <label class="check"><input type="checkbox" name="permission" ${s.permission ? "checked" : ""}> Permission confirmed <span class="muted small">(nothing is clipped until ticked)</span></label>
-    ${showFace ? `<div class="facerow"><span class="${s.facecam_flag ? "err" : s.facecam ? "ok-text" : "warn-text"}">${s.facecam_flag ? "Facecam box FLAGGED (not used)" : s.facecam ? ((s.facecam_source || "").startsWith("auto") ? "Auto facecam box saved" : "Facecam box saved (Split layout)") : "No facecam box: clips use Blurred"}</span>
-      <button type="button" class="btn small facebtn" ${s.permission ? "" : 'disabled title="Tick Permission confirmed first"'}>Facecam box</button>
+    </details>
+    ${showFace ? `<div class="facerow"><span class="${s.facecam_flag ? "err" : s.facecam ? "ok-text" : "warn-text"}">${s.facecam_flag ? "Camera box needs a check (not used until you look)" : s.facecam ? ((s.facecam_source || "").startsWith("auto") ? "Camera box found automatically" : "Camera box saved") : "No camera box yet: clips show the whole picture"}</span>
+      <button type="button" class="btn small facebtn" ${s.permission ? 'title="Show where the streamer\x27s webcam is in the picture"' : 'disabled title="Tick Permission confirmed first"'}>Facecam box</button>
       <button type="button" class="btn small fcauto" ${s.permission ? "" : "disabled"} title="${s.has_recording ? "Find the camera in this streamer's recordings" : "No recording yet: uses 25 s of the live stream"}">Auto-detect</button></div>` : ""}
     <label>Note: proof of permission (who, when, where) <textarea name="note" maxlength="500">${esc(s.note || "")}</textarea></label>
     <div class="row end"><span class="msg small"></span>
@@ -389,7 +590,7 @@ async function pollJobs() {
     const L = d.lanes || {};
     const lanes = (L.heavy_running || L.heavy_waiting || L.light_running || L.light_waiting)
       ? ` · Heavy: ${L.heavy_running || 0} running, ${L.heavy_waiting || 0} waiting · Light: ${L.light_running || 0} running, ${L.light_waiting || 0} waiting` : "";
-    $("#qtext").textContent = (run ? `Running: ${run.title} - ${run.progress || "starting"}` : d.waiting ? "Queue" : "Queue: idle (one heavy job at a time)") + lanes;
+    $("#qtext").textContent = (run ? `Working on: ${run.title} - ${run.progress || "starting"}` : d.waiting ? "Waiting to start..." : "Nothing running right now") + lanes;
     $("#qcancel").classList.toggle("hidden", !run);
     $("#qcancel").onclick = run ? () => cancelJob(run.id) : null;
     const now = d.jobs.find((x) => x.id === watchJob);
@@ -410,6 +611,7 @@ async function cancelJob(id) {
 // ---------- library ----------
 let libClips = [], libChannels = [];
 async function loadLibrary() {
+  if (!libClips.length) $("#libGrid").innerHTML = '<div class="card loading">Loading your clips...</div>';
   const d = await api("/api/clips").catch((e) => toast(e.message, true));
   if (!d) return;
   libClips = d.clips; libChannels = d.channels || [];
@@ -427,7 +629,10 @@ function renderLibrary() {
     list.sort((a, b) => (b.pw_score ?? -1) - (a.pw_score ?? -1) || b.id - a.id);
   }
   $("#libGrid").innerHTML = list.length ? list.map(clipCard).join("")
-    : `<p class="muted">${libClips.length ? (onlyAp ? "No clips are ticked “Approved to post” yet." : "No clips need review.") : "No clips yet. Make one on the Clip a VOD page or with Live mode."}</p>`;
+    : `<div class="empty"><p>${libClips.length ? (onlyAp ? "No clips are ticked “Ready to post” yet." : "No clips need review right now.") : "No clips yet."}</p>
+       <p class="muted">${libClips.length ? "Untick the filters above to see all clips." : "Add a streamer and turn on Live clipping, or clip a video yourself."}</p>
+       ${libClips.length ? "" : '<button class="btn primary" type="button" data-go="vod">Clip a video</button>'}</div>`;
+  $$("#libGrid [data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
   $$(".clip .play").forEach((b) => (b.onclick = () => {
     const ph = b.closest(".ph"), v = document.createElement("video");     // pressing the thumbnail plays the clip
     v.controls = true; v.autoplay = true; v.preload = "metadata"; v.src = `/media/${ph.dataset.id}`; ph.replaceChildren(v);
@@ -438,7 +643,7 @@ function renderLibrary() {
     const v = ph.querySelector("video");
     if (v) { v.src = `/media/${ph.dataset.id}`; v.play().catch(() => {}); }
     const lab = t.closest(".clip").querySelector(".showing");
-    if (lab) lab.textContent = t.checked ? "Showing: original (no captions)" : "Showing: captioned version";
+    if (lab) lab.textContent = t.checked ? "Showing: the original (no captions)." : "Showing: the version with captions.";
   }));
   $$(".clip .reveal").forEach((b) => (b.onclick = () => api(`/api/clips/${b.closest(".clip").querySelector(".ph").dataset.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
   $$(".clip .del").forEach((b) => (b.onclick = async () => {
@@ -676,7 +881,7 @@ function channelBox(c) {
 function apprBox(c) {
   if (!c || c.id == null) return "";
   const posted = c.posted_text ? `<span class="tag done" title="From Approved to post\posted_log.csv">Posted to ${esc(c.posted_text)}</span>` : "";
-  return `<div class="row tight apprline"><label class="check small"><input type="checkbox" class="apprPost" data-id="${c.id}" ${c.approved_post ? "checked" : ""}> <b>Approved to post</b></label>${posted}</div>`;
+  return `<div class="row tight apprline"><label class="check small"><input type="checkbox" class="apprPost" data-id="${c.id}" ${c.approved_post ? "checked" : ""}> <b>Ready to post</b></label>${posted}</div>`;
 }
 document.addEventListener("change", async (ev) => {
   const t = ev.target.closest(".apprPost");
@@ -717,12 +922,22 @@ function clipCard(c) {
     : `<button class="play thumbbtn pending" type="button" data-tid="${c.thumb_id ?? c.id}" title="Play"><span class="small muted">Making thumbnail&hellip;</span><span class="playicon">&#9654;</span></button>`;
   const tr = c.transcript ? `<details class="tr"><summary>Captions text (${c.transcript.split(/\s+/).length} words, automatic)</summary><p>${esc(c.transcript)}</p></details>`
     : `<p class="muted small">No captions text yet${c.caption_job ? " (captions are being made)" : ""}.</p>`;
-  const when = c.kind === "live" ? esc((c.event_time || "").replace("T", " ")) : `VOD ${esc(c.vod)} at ${hms(c.moment)}`;
+  const when = c.kind === "live" ? esc((c.event_time || "").replace("T", " ")) : `past stream ${esc(c.vod)} at ${hms(c.moment)}`;
+  const sw = scoreWords(c);
+  const status = c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>';
   return `<div class="card clip" data-id="${c.id}">
     <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}</div>
-    <div class="row tight capline">${capBadge}${c.cap ? `<span class="small muted showing">Showing: captioned version</span>` : ""}</div>
-    ${c.cap && c.exists ? '<label class="check small"><input type="checkbox" class="showorig"> Show original (no captions)</label>' : ""}
+    <h3 class="cardtitle">${esc(c.title || c.name)}</h3>
+    <p class="cardline"><b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""}${c.duration != null ? ` · ${Math.round(c.duration)} s` : ""}</p>
+    <div class="row tight capline"><span class="scorew ${sw.cls}" title="How likely this moment is to do well (score ${sw.n ?? "not measured"} of 100)">${esc(sw.text)}</span>${status}${capBadge}</div>
     ${apprBox(c)}
+    <div class="actions mainacts">
+      <button class="btn small rev ${c.review === "reviewed" ? "" : "primary"}">${c.review === "reviewed" ? "Mark needs review" : "Approve"}</button>
+      ${c.cap ? `<a class="btn small" href="/download/${c.cap.id}" download>Download</a>` : c.exists ? `<a class="btn small" href="/download/${c.id}" download>Download</a>` : ""}
+    </div>
+    <details class="moredet"><summary>More details</summary>
+    ${c.cap ? `<p class="small muted showing">Showing: the version with captions.</p>` : ""}
+    ${c.cap && c.exists ? '<label class="check small"><input type="checkbox" class="showorig"> Show original (no captions)</label>' : ""}
     ${pwBox(c)}
     ${channelBox(c)}
     ${hookBox(c)}
@@ -739,7 +954,7 @@ function clipCard(c) {
       <div class="row end tight"><span class="msg small"></span><button class="btn small primary">Save</button></div>
     </form>
     <div class="meta">
-      <span class="tag ${c.kind === "live" ? "live" : ""}">${c.kind === "live" ? "LIVE" : "VOD"}</span>${c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>'}${VARIANT[c.variant] && c.variant !== "captions" ? `<span class="tag">${c.variant === "remake" && c.look === "viral" ? "VIRAL STYLE" : VARIANT[c.variant]}</span>` : ""}<br>
+      <span class="tag ${c.kind === "live" ? "live" : ""}" title="${c.kind === "live" ? "Cut while the stream was live" : "Cut from a past stream (VOD)"}">${c.kind === "live" ? "FROM LIVE" : "FROM PAST STREAM"}</span>${c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>'}${VARIANT[c.variant] && c.variant !== "captions" ? `<span class="tag">${c.variant === "remake" && c.look === "viral" ? "VIRAL STYLE" : VARIANT[c.variant]}</span>` : ""}<br>
       <b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""} · ${when}<br>
       ${c.source_link ? `<a href="${esc(c.source_link)}" target="_blank" rel="noopener noreferrer" class="small">${esc(c.source_link)}</a><br>` : ""}
       ${c.kind === "live" ? `<span class="small">Chat ${e.messages_10s ?? "N/A"} msgs/10 s (${e.x_normal ?? "N/A"}x normal)</span><br>` : ""}
@@ -754,17 +969,22 @@ function clipCard(c) {
     </div>
     ${otherVersions(c)}
     <div class="actions">
-      ${c.cap ? `<a class="btn small" href="/download/${c.cap.id}" download>Download (captions)</a>` : ""}
-      ${c.exists ? `<a class="btn small" href="/download/${c.id}" download>${c.cap ? "Download original" : "Download"}</a>` : ""}
+      ${c.cap && c.exists ? `<a class="btn small" href="/download/${c.id}" download>Download original (no captions)</a>` : ""}
       ${playable ? '<button class="btn small reveal">Show in folder</button>' : ""}
       ${c.exists && c.variant !== "captions" && !c.has_captioned_copy && !c.caption_job ? '<button class="btn small capbtn" title="Backup button: captions are added automatically. Makes a new copy; this clip is kept.">Add captions</button>' : ""}
-      <button class="btn small rev">${c.review === "reviewed" ? "Mark needs review" : "Approve"}</button>
       <button class="btn small danger del">Delete</button>
     </div>
     ${c.kind === "live" && c.hook_options && c.hook_options.length > 1 && !(c.hook_options_v2 || []).length ? `<div class="hooksel"><select class="hookpick">${c.hook_options.map((h, i) =>
       `<option value="${i}" title="${esc(h.why)}" ${h.text === c.hook ? "disabled" : ""}>${esc(h.text)}${h.text === c.hook ? " (used)" : ""}</option>`).join("")}</select>
       <button class="btn small rehook" title="Makes a new copy with this hook. The original is kept.">Make version</button></div>` : ""}
+    </details>
   </div>`;
+}
+function scoreWords(c) {
+  const p = c.pw, n = p ? p.score : c.pw_score != null ? Math.round(c.pw_score) : null;
+  if (n == null) return { text: "Not rated yet", cls: "", n };
+  if ((p && (p.rejected || p.weak)) || n < 70) return { text: "Weak moment", cls: "weak", n };
+  return n >= 85 ? { text: "Great moment", cls: "strong", n } : { text: "Good moment", cls: "good", n };
 }
 async function saveMeta(e) {
   e.preventDefault();

@@ -5,7 +5,8 @@ finds moments (chat spikes, or sound and picture when there is no chat), cuts ve
 hooks, captions (also Hindi/Telugu and English translation), layouts per streamer, post packs and a review queue.
 Nothing is ever posted automatically: every clip stays "Needs review" until you approve it and post it by hand.
 
-- Setup: see `SETUP_FOR_FRIEND.md`. Start with `start_studio.bat`. Settings -> Tools check lists anything missing.
+- Setup: download `ClipStudio-Setup.bat`, double-click it, then use the desktop icon (details in `SETUP_FOR_FRIEND.md`).
+  Settings -> Advanced -> Tools check lists anything missing.
 - Updates: `update.bat` (or Settings -> Updates). Publishing a new version (owner only): `publish.bat`.
 - Your data (database, password, streamer list, clips, recordings, chat files) stays in your data folder on your PC
   (`%USERPROFILE%\ClipStudio\data` and `...\clips` on a new install) and is never part of the code or an update.

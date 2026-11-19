@@ -26,7 +26,8 @@ import jobs
 import store
 
 TOOLS = Path(os.path.expandvars(r"%USERPROFILE%\ClipStudio\tools"))
-YTDLP = TOOLS / "yt-dlp.exe"
+import toolpaths  # noqa: E402
+YTDLP = toolpaths.ytdlp()
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".ts", ".webm", ".m4v", ".avi"}
 TERMS = ("YouTube's terms limit downloading videos without permission. Only use creators who gave you permission, "
          "and keep proof in the streamer's note. If a download is blocked, ask the creator for the file instead.")

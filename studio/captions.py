@@ -19,7 +19,8 @@ import psutil
 import jobs
 import store
 
-WHISPER_DIR = Path(os.path.expandvars(r"%USERPROFILE%\ClipStudio\whisper"))
+import toolpaths  # noqa: E402
+WHISPER_DIR = toolpaths.whisper_dir()     # setup tools folder first, else %USERPROFILE%\ClipStudio\whisper
 CLI = WHISPER_DIR / "bin" / "Release" / "whisper-cli.exe"
 MODELS = {"en": WHISPER_DIR / "models" / "ggml-base.en.bin"}      # English-only model (best for English on base)
 MODEL_FILES = {"base.en": "ggml-base.en.bin", "base": "ggml-base.bin", "small": "ggml-small.bin",

@@ -20,6 +20,11 @@ def _pkg(mod):
         return False
 
 
+def toolpaths_on():
+    import toolpaths
+    return toolpaths.TOOLS is not None
+
+
 def check():
     """List of {name, ok, required, what_for, how}. 'required' False = only some features need it."""
     import captions
@@ -27,8 +32,13 @@ def check():
     out = []
 
     def add(name, ok, required, what_for, how):
+        if toolpaths_on() and name != "Studio tools folder":
+            how = "Run ClipStudio-Setup.bat again: it adds what is missing. (By hand: " + how + ")"
         out.append({"name": name, "ok": bool(ok), "required": required, "what_for": what_for, "how": how})
 
+    import toolpaths
+    add("Studio tools folder", toolpaths.TOOLS, False, "portable tools made by ClipStudio-Setup.bat",
+        "Not used on this PC (older install: tools are found on the Windows PATH and in %USERPROFILE%\\ClipStudio).")
     v = sys.version_info
     add(f"Python {v.major}.{v.minor}", v >= (3, 11), True, "runs the studio",
         "Install Python 3.13 from https://www.python.org/downloads/ (tick 'Add python.exe to PATH').")

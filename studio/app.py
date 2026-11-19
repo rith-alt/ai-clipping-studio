@@ -1684,6 +1684,173 @@ def system():
               app_ram=rss, chat_cache=chats, current_job=worker.current, waiting=worker.queued_count())
 
 
+# ---------------- Home page (read-only summary in plain words) ----------------
+@app.get("/api/home")
+def home_summary():
+    att = []                                    # things that need you: level red/yellow, text, fix = page to open
+
+    def add(level, text, page, label="Fix this"):
+        att.append({"level": level, "text": text, "fix": {"page": page, "label": label}})
+
+    rows = [s for s in store.all_streamers() if s.get("username") and not s.get("archived")]
+    nice = {s["username"]: (s.get("display_name") or s["username"]) for s in rows}
+    active = set(livemgr.active())
+    recording = [nice.get(n, n) for n in sorted(active)
+                 if (livemgr.status(n) or {}).get("state") == "recording"]
+    live_not_rec = []
+    for s in rows:
+        st = live.get(s["username"]) if s.get("platform", "twitch") == "twitch" else None
+        if st and st.get("state") == "LIVE" and s["username"] not in active and s.get("permission"):
+            live_not_rec.append(nice[s["username"]])
+    auto_live = bool(store.get_setting("live_auto", False))
+    auto_past = bool(store.get_setting("autovod_on", False))
+    allowed = [s for s in rows if s.get("permission")]
+    if not rows:
+        add("yellow", "No streamers yet. Add one so the studio knows who to clip.", "streamers", "Add a streamer")
+    for s in rows:
+        if not s.get("permission"):
+            add("yellow", f"{nice[s['username']]}: the 'I have permission' box is not ticked, so nothing is clipped.",
+                "streamers", "Open Streamers")
+    for s in rows:
+        fc = store.facecam(s["username"]) or {}
+        if fc.get("flag"):
+            add("yellow", f"{nice[s['username']]}: the camera box (where the streamer's face is) needs a check. "
+                          f"Clips use the full picture until you look at it.", "streamers", "Check camera box")
+    try:
+        import layoutprof
+        for n, p in layoutprof.all_profiles().items():
+            if n in nice and (p or {}).get("status") == "flagged":
+                add("yellow", f"{nice[n]}: the stream layout looks different from before. Please check it.",
+                    "streamers", "Check layout")
+    except Exception:
+        pass
+    if not recovery.NET.online:
+        add("red", "No internet right now. Recording and live checks wait until it is back (nothing is lost).",
+            "live", "See details")
+    for n, why in list(livemgr.gave_up.items()):
+        if n != "_chat" and why:
+            add("red", f"Recording {nice.get(n, n)} stopped after several tries: {why}", "live", "See details")
+    for w in list(livemgr.warnings)[:3]:
+        add("yellow", str(w), "live", "See details")
+    try:
+        du = psutil.disk_usage(Path(store.clips_dir()).anchor)
+        if du.free < 5e9:
+            add("red", f"The disk is almost full ({du.free / 1e9:.1f} GB free). New clips and recordings may fail.",
+                "system", "See disk space")
+        elif du.free < 20e9:
+            add("yellow", f"Disk space is getting low ({du.free / 1e9:.0f} GB free).", "system", "See disk space")
+    except OSError:
+        pass
+    day = time.time() - 86400
+    for g in failures_needing_you(day):
+        att.append(g)
+    if UPD_PENDING:
+        add("yellow", "A new version of the studio is ready. It installs the next time you open the studio.",
+            "settings", "See update")
+    if rows and allowed and not auto_live and not auto_past:
+        add("yellow", "Automatic clipping is off, so nothing new is clipped by itself.", "live", "Turn it on")
+    queue = review_queue().get_json().get("ids", [])
+    cur = store.job(worker.current) if worker.current else None
+    today = time.time() - 86400
+    new_today = len([c for c in store.clips() if (c.get("created") or 0) > today and not c.get("parent_id")])
+    return ok(streamers=len(rows), allowed=len(allowed), recording=recording, live_not_recording=live_not_rec,
+              auto_live=auto_live, auto_past=auto_past, needs_review=len(queue), new_today=new_today,
+              working_on=(cur or {}).get("title"), working_progress=(cur or {}).get("progress"),
+              waiting=worker.queued_count(), attention=att, online=recovery.NET.online,
+              welcome_done=bool(store.get_setting("welcome_done", False)))
+
+
+FAIL_WHAT = {"caption": "get captions", "upload_copy": "get an upload copy", "channel_remake": "be re-rendered",
+             "layout": "get a new layout", "postpack": "get a post pack", "live_clip": "be cut from the live stream"}
+
+
+def failures_needing_you(since):
+    """Failed tasks that still need you, grouped in plain words. Skipped: the clip no longer exists, or a newer task of
+    the same kind finished OK for the same moment (same clip family, or same streamer for clips not made yet)."""
+    failed = store.jobs_with("failed", since)
+    if not failed:
+        return []
+    done = store.jobs_with("done", since - 3 * 86400)
+    roots = {}
+
+    def root_of(cid):
+        if cid not in roots:
+            c = store.clip(cid) if cid else None
+            ok_file = bool(c and Path(c["path"]).exists())
+            r = store.family_root(c) if ok_file else None
+            roots[cid] = (r or c)["id"] if ok_file else None
+        return roots[cid]
+
+    def key(j):
+        p = j.get("params") or {}
+        cid = p.get("clip_id")
+        if cid:
+            return ("clip", root_of(cid))
+        return ("streamer", p.get("streamer") or p.get("name"))
+
+    fixed = {}
+    for j in done:
+        k = (j["kind"], key(j))
+        fixed[k] = max(fixed.get(k, 0), j.get("created") or 0)
+    left = []
+    for j in failed:
+        k = key(j)
+        if k[0] == "clip" and k[1] is None:
+            continue                                # the clip is gone: nothing to do
+        if fixed.get((j["kind"], k), 0) > (j.get("created") or 0):
+            continue                                # a newer try of the same task worked
+        left.append((j, k))
+    groups = {}
+    for j, k in left:
+        msg = j.get("message") or ""
+        why = "sync" if "Sync check failed" in msg else "other"
+        groups.setdefault((why, j["kind"]), {})[k] = j      # one entry per moment
+    out = []
+    for (why, kind), items in groups.items():
+        n, what = len(items), FAIL_WHAT.get(kind, "finish")
+        ids = sorted({k[1] for k in items if k[0] == "clip"})
+        thing = "clip" if ids else "task"
+        lead = f"{n} {thing}{'s' if n != 1 else ''} could not {what}"
+        if why == "sync":
+            out.append({"level": "yellow", "text": f"{lead} because the sound and picture were out of time. "
+                                                   f"Fix: re-render {'it' if n == 1 else 'them'} (makes a new copy, old files are kept).",
+                        "fix": {"action": "rerender", "clip_ids": ids, "label": f"Re-render {'it' if n == 1 else f'all {n}'}"}})
+        else:
+            newest = max(items.values(), key=lambda j: j.get("created") or 0)
+            reason = (newest.get("message") or "unknown reason").split("\n")[0][:140]
+            out.append({"level": "yellow", "text": f"{lead}. Last reason: {reason}",
+                        "fix": {"page": "library" if ids else "live", "label": "Open clips" if ids else "See details",
+                                "clip_ids": ids}})
+    return out
+
+
+@app.post("/api/home/rerender")
+def home_rerender():
+    """Home 'Fix this' for clips whose sound was out of time: the same Viral re-render as the Library button."""
+    ids = body().get("clip_ids") or []
+    if not isinstance(ids, list) or not ids or len(ids) > 50:
+        raise store.Bad("No clips to re-render.")
+    queued, skipped = 0, 0
+    for cid in ids:
+        try:
+            r = clip_viral(int(cid))
+        except Exception:
+            skipped += 1
+            continue
+        if isinstance(r, tuple):                    # bad(): already queued or gone
+            skipped += 1
+        else:
+            queued += 1
+    return ok(queued=queued, skipped=skipped)
+
+
+@app.post("/api/home/welcome")
+def home_welcome():
+    """The first-run welcome guide: done (or skipped) = don't show it again by itself."""
+    store.set_setting("welcome_done", bool(body().get("done", True)))
+    return ok()
+
+
 # ---------------- tools check ----------------
 @app.get("/api/doctor")
 def get_doctor():
