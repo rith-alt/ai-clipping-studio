@@ -733,3 +733,14 @@ img { content-visibility: auto; }
 .slotrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .slotrow .slottimes { width: 220px; } .slotrow .slotlimit { width: 70px; } .tagset .tsname { width: 160px; }
 @media (max-width: 700px) { .calgrid { grid-template-columns: 1fr; } .calgrid.month { grid-template-columns: repeat(7, minmax(0, 1fr)); } .calgrid.month .calchip { font-size: 0; padding: 3px; } }
+
+.apsentence { background: var(--panel); border-left: 3px solid var(--gold); padding: 10px 12px; border-radius: 8px; margin: 8px 0 12px; }
+label.check.big { font-size: 16px; font-weight: 600; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpis div { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 12px 14px; display: grid; gap: 2px; }
+.kpis b { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; } .kpis span { color: var(--muted); font-size: 13px; }
+.dash { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 22px; }
+.barrow { display: grid; grid-template-columns: minmax(80px, 38%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+.barrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .barrow b { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; } .bar i { display: block; height: 100%; width: 0; background: var(--stone); border-radius: 99px; transition: width 600ms var(--ease-out); }
+.barrow.top .bar i, .dash > div:first-child .bar i { background: var(--gold); }

@@ -1397,6 +1397,7 @@ def social_overview():
                 "needs_app": social.CONNECTORS[k].needs_app} for k, v in social.PLATFORMS.items()}
     return ok(accounts=social.accounts(), settings=social.settings(), platforms=plat, line=ln, tagsets=social.tagsets(),
               posts=social.posts(time.time() - 14 * 86400, time.time() + 60 * 86400), redirect=social_redirect(),
+              autopilot=social.autopilot_sentence(),
               note=social_sched.note)
 
 
@@ -1485,6 +1486,16 @@ def social_edit_post(pid):
                        r[0]["platform"], social.tagsets().get(str(d.get("tagset") or ""), ""))
     social.update_post(pid, title=v["title"], caption=v["caption"], hashtags=v["hashtags"], first_comment=v["first_comment"])
     return ok(post=v)
+
+
+@app.get("/api/social/dashboard")
+def social_dashboard():
+    return ok(**social.dashboard())
+
+
+@app.post("/api/social/stats/refresh")
+def social_stats_refresh():
+    return ok(updated=social.pull_stats())
 
 
 @app.put("/api/social/settings")

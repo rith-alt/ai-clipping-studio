@@ -580,7 +580,19 @@ class Scheduler:
         self.extra_tick()
 
     def extra_tick(self):
-        """Phases 2-4 add slot filling, auto-pilot, evergreen and stats here."""
+        """Auto-pilot / evergreen every 10 min, stats a few times a day (every 6 h)."""
+        t = now()
+        if t - getattr(self, "_auto_at", 0) > 600:
+            self._auto_at = t
+            n = autopilot_tick()
+            if n:
+                self.note = f"Auto-pilot planned {n} post(s)."
+        if t - getattr(self, "_stats_at", 0) > 6 * 3600:
+            self._stats_at = t
+            try:
+                pull_stats()
+            except Exception as e:
+                print(f"[social] stats: {e}")
 
 
 # ================================================================ Phase 2: calendar, slots, caption variants
@@ -636,6 +648,14 @@ def fill_slots(days=7, source="slots", root_ids=None):
     never the same moment back to back, at most daily_limit posts per account per day. Returns how many were planned."""
     made = 0
     cand = [r for r in line() if root_ids is None or r["id"] in root_ids]
+    last_any = {r["root_id"]: r["t"] for r in _rows("SELECT root_id, MAX(posted_at) t FROM social_posts WHERE status='posted' GROUP BY root_id")}
+    st = settings()
+    old_ok = now() - float(st["social_evergreen_days"]) * 86400
+    # never-posted moments first; already-posted ones only with Evergreen, after N days (best first)
+    cand = [r for r in cand if r["id"] not in last_any] + ([r for r in cand if r["id"] in last_any and last_any[r["id"]] <= old_ok]
+                                                       if st["social_evergreen"] else [])
+    if st["social_boost"]:
+        cand.sort(key=lambda r: -((r.get("pw_score") or 0) + boost_for(r)))
     for a in accounts():
         if a["status"] != "connected":
             continue
@@ -662,3 +682,124 @@ def fill_slots(days=7, source="slots", root_ids=None):
                     continue
                 taken.add(pick["id"]); times.add(round(when)); last_root = pick["id"]; n_day += 1; made += 1
     return made
+
+
+# ================================================================ Phase 3: auto-pilot + evergreen
+def autopilot_sentence():
+    st = settings()
+    if not st["social_autopilot"]:
+        return "Auto-pilot is OFF: nothing is posted unless you plan it."
+    acc = [a for a in accounts() if a["status"] == "connected"]
+    s = (f"Auto-pilot is ON: every clip with a score of {int(st['social_autopilot_min'])} or more, from a streamer with "
+         f"'Permission confirmed', joins the posting line and is planned into the free slots of {len(acc)} account(s)")
+    if not st["social_real_uploads"]:
+        s += " (real accounts only post after you switch real uploads on)"
+    s += "."
+    if st["social_evergreen"]:
+        s += f" Evergreen: the best older clips are re-posted to accounts that never had them, after {int(st['social_evergreen_days'])} days."
+    return s
+
+
+def autopilot_tick():
+    st = settings()
+    if st["social_pause_all"] or not (st["social_autopilot"] or st["social_evergreen"]):
+        return 0
+    if st["social_autopilot"]:
+        import approved
+        for c in store.clips():
+            if c.get("parent_id") or (c.get("pw_score") or 0) < float(st["social_autopilot_min"]):
+                continue
+            if c.get("review") == "rejected" or not store.has_permission(c["streamer"]):
+                continue
+            if not any(x.get("approved_post") for x in store.family(c)):
+                approved.set_approved(c["id"], True)      # joins the posting line, same as pressing "Post it"
+    return fill_slots(2, source="autopilot")
+
+
+# ================================================================ Phase 4: analytics + learning
+def pull_stats():
+    """Views / likes / comments / shares per posted post (last 30 days), where the platform's API allows it."""
+    n = 0
+    for p in _rows("SELECT * FROM social_posts WHERE status='posted' AND posted_at>?", (now() - 30 * 86400,)):
+        a = account(p["account_id"])
+        if not a or (a["platform"] != "test" and not settings()["social_real_uploads"]):
+            continue
+        try:
+            s = CONNECTORS[a["platform"]].stats({**a, "_posted_at": p["posted_at"]}, p["remote_id"] or "")
+        except Exception:
+            s = None
+        if s:
+            with store.connect() as con:
+                con.execute("INSERT INTO social_stats VALUES (?,?,?,?,?,?,?)", (p["id"], now(), s.get("views"), s.get("likes"),
+                            s.get("comments"), s.get("shares"), s.get("followers")))
+            n += 1
+    return n
+
+
+def _latest():
+    return _rows("SELECT p.*, s.views, s.likes, s.comments, s.shares, s.followers FROM social_posts p JOIN social_stats s ON s.post_id=p.id "
+                 "WHERE s.at=(SELECT MAX(at) FROM social_stats WHERE post_id=p.id) AND p.status='posted'")
+
+
+def _facts(root_id):
+    import publish
+    import contentkind
+    c = store.clip(root_id) or {}
+    info = publish.read_info(c) if c else {}
+    lay = info.get("layout") or {}
+    dur = c.get("duration") or 0
+    hook = (info.get("hook_options_v2") or [{}])[0].get("theme") if info.get("hook_options_v2") else None
+    return {"streamer": c.get("streamer") or "?", "layout": lay.get("used") or "?",
+            "hook": hook or ("neutral" if (lay.get("hook_on_screen") or {}).get("neutral") else "grounded"),
+            "length": "under 20 s" if dur < 20 else "20-35 s" if dur < 35 else "35 s and longer",
+            "kind": contentkind.KINDS.get(contentkind.detect(c.get("game"), store.streamer_content_type(c.get("streamer") or ""),
+                                                             c.get("transcript")), "Other")}
+
+
+def dashboard():
+    rows = _latest()
+    week = now() - 7 * 86400
+    accs = {a["id"]: a for a in accounts()}
+    by_acc, by_plat, by_day, by_hour, groups = {}, {}, {}, {}, {}
+    for r in rows:
+        v = r["views"] or 0
+        name = accs.get(r["account_id"], {}).get("name", "?")
+        by_acc[name] = by_acc.get(name, 0) + v
+        pn = PLATFORMS.get(r["platform"], r["platform"])
+        by_plat[pn] = by_plat.get(pn, 0) + v
+        lt = time.localtime(r["posted_at"])
+        by_day.setdefault(time.strftime("%A", lt), []).append(v)
+        by_hour.setdefault(lt.tm_hour, []).append(v)
+        for k, val in _facts(r["root_id"]).items():
+            groups.setdefault(k, {}).setdefault(val, []).append(v)
+
+    def avg(xs):
+        return round(sum(xs) / len(xs)) if xs else 0
+    best = sorted(rows, key=lambda r: -(r["views"] or 0))[:5]
+    learn = {k: sorted(({"value": val, "avg_views": avg(xs), "posts": len(xs)} for val, xs in g.items()), key=lambda x: -x["avg_views"])
+             for k, g in groups.items()}
+    hours = sorted(by_hour, key=lambda h: -avg(by_hour[h]))[:3]
+    return {"views_week": sum((r["views"] or 0) for r in rows if r["posted_at"] >= week),
+            "posts_week": sum(1 for r in rows if r["posted_at"] >= week), "total_views": sum((r["views"] or 0) for r in rows),
+            "best": [{"title": (store.clip(b["root_id"]) or {}).get("title") or "?", "views": b["views"], "likes": b["likes"],
+                      "platform": PLATFORMS.get(b["platform"]), "url": b["url"]} for b in best],
+            "by_account": by_acc, "by_platform": by_plat, "by_day": {d: avg(x) for d, x in by_day.items()},
+            "best_hours": [f"{h:02d}:00" for h in sorted(hours)], "learning": learn, "posts_measured": len(rows)}
+
+
+def boost_for(c):
+    """Small score boost (max +5) for clips like the ones that got the most views (streamer, layout, hook, length, kind)."""
+    d = getattr(boost_for, "_cache", None)
+    if not d or now() - d[0] > 3600:
+        d = (now(), dashboard()["learning"])
+        boost_for._cache = d
+    learn, f, pts = d[1], _facts(c["id"]), 0.0
+    for k, val in f.items():
+        g = learn.get(k) or []
+        if len(g) < 2:
+            continue
+        mean = sum(x["avg_views"] for x in g) / len(g)
+        mine = next((x for x in g if x["value"] == val and x["posts"] >= 2), None)
+        if mine and mean and mine["avg_views"] > mean:
+            pts += min(1.25, (mine["avg_views"] / mean - 1) * 2)
+    return round(min(5.0, pts), 1)

@@ -1093,6 +1093,46 @@ function openPostEdit(p) {
   m.querySelector(".pe-cancel").onclick = async () => { await api(`/api/social/posts/${p.id}/cancel`, { method: "POST", body: {} }).catch((e) => toast(e.message, true)); close(); loadSocial(); };
 }
 
+// ---------- Social hub: auto-pilot, evergreen, analytics ----------
+async function renderSocialPhase3() {
+  const s = SH.settings;
+  let d = null; try { d = await api("/api/social/dashboard"); } catch {}
+  const bars = (obj) => { const e = Object.entries(obj || {}), mx = Math.max(1, ...e.map(([, v]) => v));
+    return e.length ? e.map(([k, v]) => `<div class="barrow"><span>${esc(k)}</span><div class="bar"><i data-w="${Math.round(v / mx * 100)}"></i></div><b>${Number(v).toLocaleString()}</b></div>`).join("") : '<p class="muted small">No numbers yet.</p>'; };
+  const learnRows = (k, label) => { const g = ((d || {}).learning || {})[k] || []; return g.length ? `<div class="learn"><h3 class="insp-h">${label}</h3>${g.slice(0, 4).map((x, i) => `<div class="barrow ${i === 0 ? "top" : ""}"><span>${esc(x.value)}</span><div class="bar"><i data-w="${Math.round(x.avg_views / Math.max(1, g[0].avg_views) * 100)}"></i></div><b>${x.avg_views.toLocaleString()} avg · ${x.posts}</b></div>`).join("")}</div>` : ""; };
+  $("#shMore").innerHTML = `<div class="card"><h2>Auto-pilot</h2>
+      <label class="check big"><input type="checkbox" id="apOn" ${s.social_autopilot ? "checked" : ""}> Post my best clips by themselves</label>
+      <p class="apsentence">${esc(SH.autopilot)}</p>
+      <div class="row"><label class="inline">Only clips with a score of at least <input id="apMin" type="number" min="0" max="100" value="${s.social_autopilot_min}"></label></div>
+      <label class="check"><input type="checkbox" id="egOn" ${s.social_evergreen ? "checked" : ""}> Evergreen: re-post my best old clips to accounts that never got them</label>
+      <div class="row"><label class="inline">after <input id="egDays" type="number" min="3" max="365" value="${s.social_evergreen_days}"> days</label>
+        <label class="inline">PC was off: still post if less than <input id="lateH" type="number" min="0" max="72" value="${s.social_late_hours}"> hours late</label></div>
+      <label class="check"><input type="checkbox" id="realOn" ${s.social_real_uploads ? "checked" : ""}> Real uploads (send clips to YouTube / TikTok / Instagram)</label>
+      <p class="warn-text small">Leave real uploads OFF until your developer apps are set up and you want clips to go out. While OFF only test accounts "post".</p>
+      <div class="row end"><button id="apSave" class="btn primary" type="button">Save</button></div></div>
+    <div class="card"><div class="row between"><h2>Results</h2><button id="stRefresh" class="btn small" type="button">Update numbers now</button></div>
+      ${d && d.posts_measured ? `<div class="kpis"><div><b>${d.views_week.toLocaleString()}</b><span>views this week</span></div><div><b>${d.posts_week}</b><span>posts this week</span></div>
+        <div><b>${d.total_views.toLocaleString()}</b><span>views (last 30 days)</span></div><div><b>${esc(d.best_hours.join(", ") || "-")}</b><span>best times</span></div></div>
+        <div class="dash"><div><h3 class="insp-h">Views per account</h3>${bars(d.by_account)}</div><div><h3 class="insp-h">Views per platform</h3>${bars(d.by_platform)}</div>
+          <div><h3 class="insp-h">Average views per day</h3>${bars(d.by_day)}</div>
+          <div><h3 class="insp-h">Best posts</h3>${d.best.map((b) => `<div class="barrow"><span>${esc(b.title)}</span><b>${(b.views || 0).toLocaleString()} views · ${esc(b.platform || "")}</b></div>`).join("")}</div></div>
+        <div class="row"><button id="useHours" class="btn small" type="button">Use ${esc(d.best_hours.join(", "))} as my posting slots</button></div>
+        <h3 class="insp-h">What works for you</h3><div class="dash">${learnRows("hook", "Hook types")}${learnRows("layout", "Layouts")}${learnRows("length", "Lengths")}${learnRows("streamer", "Streamers")}${learnRows("kind", "Content types")}</div>
+        <label class="check"><input type="checkbox" id="boostOn" ${s.social_boost ? "checked" : ""}> Use this: give clips like my best ones a small boost (at most +5 points) when slots are filled</label>`
+      : `<div class="empty">${emptyArt("star")}<p><b>No results yet.</b></p><p class="muted">Numbers appear a few hours after the first posts go out (a few times a day, where each platform allows it).</p></div>`}</div>`;
+  $$("#shMore .bar i").forEach((i) => i.style.setProperty("width", `${i.dataset.w}%`));
+  const put = (b) => api("/api/social/settings", { method: "PUT", body: b });
+  $("#apSave").onclick = async () => {
+    if ($("#realOn").checked && !s.social_real_uploads && !(await confirmBox("Switch real uploads ON? Planned posts will really be sent to YouTube / TikTok / Instagram."))) $("#realOn").checked = false;
+    try { await put({ social_autopilot: $("#apOn").checked, social_autopilot_min: Number($("#apMin").value), social_evergreen: $("#egOn").checked,
+      social_evergreen_days: Number($("#egDays").value), social_late_hours: Number($("#lateH").value), social_real_uploads: $("#realOn").checked }); markSaved(); loadSocial(); }
+    catch (e) { toast(e.message, true); }
+  };
+  if ($("#boostOn")) $("#boostOn").onchange = async () => { await put({ social_boost: $("#boostOn").checked }).catch((e) => toast(e.message, true)); markSaved(); };
+  if ($("#useHours")) $("#useHours").onclick = async () => { for (const a of SH.accounts) await api(`/api/social/accounts/${a.id}/slots`, { method: "PUT", body: { slots: d.best_hours, daily_limit: a.daily_limit } }).catch(() => {}); toast("Slots updated to your best times."); loadSocial(); };
+  $("#stRefresh").onclick = async () => { try { const r = await api("/api/social/stats/refresh", { method: "POST", body: {} }); toast(`${r.updated} post(s) updated.`); loadSocial(); } catch (e) { toast(e.message, true); } };
+}
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
