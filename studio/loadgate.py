@@ -1,7 +1,7 @@
 """Keeps the PC smooth WITHOUT lowering quality: heavy jobs (render, captions, cutting) wait while the PC is busy and
 carry on by themselves later. Nothing is skipped, only delayed. Recordings are never touched by this.
 
-Busy = free RAM under 1.2 GB, CPU above 85 % for a whole minute, or a full-screen program (a game, a full-screen
+Busy = free RAM under 0.9 GB (8 GB PCs) / 1.2 GB (16 GB) / 1.5 GB (bigger), CPU above 85 % for a whole minute, or a full-screen program (a game, a full-screen
 video) in front. Background extras (card thumbnails, caption backfill, old-content clipping) wait for 'idle':
 not busy, no heavy job running or waiting, CPU under 50 % for a minute."""
 import ctypes
@@ -13,7 +13,14 @@ import psutil
 
 import store
 
-DEFAULTS = {"heavy_min_free_mb": 1200, "heavy_max_cpu": 85, "heavy_wait_fullscreen": True}
+def _default_free_mb():
+    """Free RAM a heavy job waits for, matched to the PC: a render needs about 0.6-0.9 GB. On an 8 GB laptop that
+    usually has 0.5-1.0 GB free, 1.2 GB would make clips wait for hours, so smaller PCs use 0.9 GB."""
+    total = psutil.virtual_memory().total / 2**30
+    return 900 if total <= 9 else 1200 if total <= 17 else 1500
+
+
+DEFAULTS = {"heavy_min_free_mb": _default_free_mb(), "heavy_max_cpu": 85, "heavy_wait_fullscreen": True}
 IDLE_MAX_CPU = 50
 WINDOW_S = 60                     # CPU is judged over the last minute, not a single spike
 
