@@ -265,14 +265,10 @@ async function unline(id) {
   } catch (err) { toast(err.message, true); }
 }
 async function loadHomeCounts() { try { const d = await api("/api/review/queue"); setCount($("#navReviewCount"), d.ids.length); } catch {} }
-function celebrate() {
-  const b = document.createElement("div"); b.className = "burst"; b.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 14; i++) {                     // CSP: no inline style attributes, so set them here
-    const dot = document.createElement("i");
-    dot.style.setProperty("--a", `${i * 360 / 14}deg`); dot.style.setProperty("--d", `${60 + (i % 3) * 22}px`);
-    b.appendChild(dot);
-  }
-  document.body.appendChild(b); setTimeout(() => b.remove(), 900);
+function celebrate() {                              // calm success mark (no particles)
+  const b = document.createElement("div"); b.className = "donemark"; b.setAttribute("aria-hidden", "true");
+  b.innerHTML = '<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg>';
+  document.body.appendChild(b); setTimeout(() => b.remove(), 1100);
 }
 
 // ---------- one box for every source ----------
