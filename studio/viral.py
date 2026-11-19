@@ -1,0 +1,409 @@
+"""Viral look (default for every channel; the older channel looks stay as "Classic").
+
+  layout     facecam box -> top third (1080x640), cropped to that shape (never stretched);
+             gameplay -> bottom two thirds (1080x1280), scaled to fill the height and cropped sideways
+             around the streamer's focus slider. No blurred bands. No facecam box: the gameplay fills the
+             whole frame (centre crop with the focus slider).
+  headline   3-6 words, ALL CAPS, Anton (or Montserrat ExtraBold), very large, white with a thick black outline,
+             one key word in yellow, over the lower edge of the facecam, first 3 s. Grounded hooks only;
+             nothing fits (or the picture is a still menu/lobby) -> a neutral hook (streamer + game).
+  captions   2-3 words at a time, letters about 100 px tall, lower part of the gameplay, same font,
+             current word yellow with a small pop-in (captions_v2 effect "viral").
+  titles     max 60 characters, from the transcript or the grounded hook, never the raw stream title,
+             never cut with "...", 3-5 hashtags + streamer credit.
+  upload     each captioned clip also gets a 30 fps two-pass H.264 copy of about 9.3 MiB (max 9.5) in "Upload copies".
+"""
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import jobs
+import store
+
+YELLOW = "#FFD400"
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+FONTS = {"Anton": ("Anton (OFL)", FONT_DIR / "Anton-Regular.ttf"),
+         "Montserrat ExtraBold": ("Montserrat ExtraBold (OFL)", FONT_DIR / "Montserrat-ExtraBold.ttf")}
+TOP_H, BOT_H = 640, 1280
+CAP_LETTER_PX = 100                  # caption capital letters about 100 px tall
+CAPTION_Y = 1400                     # centre of the caption line: lower part of the gameplay, above platform buttons
+TITLE_MAX = 60
+UPLOAD_MAX = 9_000_000               # bytes ("under 9 MB", counted as 9,000,000 to be safe)
+NEUTRAL_SKIP = {"WATCH", "THIS", "MOMENT", "IN", "ON", "STREAM", "FROM", "THE", "A"}
+
+
+def font_name():
+    f = store.get_setting("viral_font", "Anton")
+    return f if f in FONTS else "Anton"
+
+
+def font_file():
+    return FONTS[font_name()][1]
+
+
+def look_setting_unsorted():
+    v = store.get_setting("unsorted_look", "viral")
+    return v if v in ("viral", "classic") else "viral"
+
+
+def caption_cfg():
+    import captions_v2
+    fam = font_name()
+    # captions_v2 scales sizes so capitals are as tall as Arial Bold's: capital height = size * REF_CAP
+    size = round(CAP_LETTER_PX / captions_v2.REF_CAP)
+    return {"caption_font": fam, "caption_size": size, "caption_color": "#FFFFFF", "caption_highlight": YELLOW,
+            "caption_outline": "#000000", "caption_words": 3, "caption_effect": "viral",
+            "caption_y": CAPTION_Y}
+
+
+def look_of_clip(c):
+    """'viral' / 'classic' for a clip that was already made (from its info file). Old clips made before the Viral
+    look have no 'look' saved: they count as classic, so their captions match how they were rendered."""
+    import publish
+    lay = publish.read_info(c).get("layout") or {}
+    if not lay:
+        return None
+    return lay.get("look") or "classic"
+
+
+# ===================== headline =====================
+def key_index(words):
+    """The word shown in yellow: a number / emotion word first, else the longest word that is not filler."""
+    import captions
+    def clean(w):
+        return re.sub(r"[^\w']", "", w.replace("’", "'")).upper()
+    if is_neutral(" ".join(words)):                    # neutral hook: the streamer's name (or the game) is the key
+        return next((i for i, w in enumerate(words) if clean(w) not in NEUTRAL_SKIP), len(words) - 1)
+    for i, w in enumerate(words):
+        if re.search(r"\d", w) and clean(w) not in NEUTRAL_SKIP:
+            return i
+    best, best_len = None, 0
+    for i, w in enumerate(words):
+        c = clean(w)
+        if c and c not in captions.STOP and c not in NEUTRAL_SKIP and len(c) >= best_len:
+            best, best_len = i, len(c)
+    return best if best is not None else len(words) - 1
+
+
+def _lines(words, font, max_w):
+    """Best split into 1 or 2 lines (balanced). None if a line is wider than max_w."""
+    sp = font.getlength(" ")
+    widths = [font.getlength(w) for w in words]
+    total = sum(widths) + sp * (len(words) - 1)
+    if total <= max_w:
+        return [words]
+    best = None
+    for k in range(1, len(words)):
+        a = sum(widths[:k]) + sp * (k - 1)
+        b = sum(widths[k:]) + sp * (len(words) - k - 1)
+        if max(a, b) <= max_w and (best is None or max(a, b) < best[0]):
+            best = (max(a, b), [words[:k], words[k:]])
+    return best[1] if best else None
+
+
+def headline_filter(text, anchor="facecam_edge"):
+    """drawtext filters (one per word, so one word can be yellow) and the reason for the placement.
+    anchor 'facecam_edge': the block sits over the lower edge of the 640 px facecam panel.
+    anchor 'top': no facecam panel; the block starts at the top safe margin (8%)."""
+    from PIL import ImageFont
+    import channels
+    words = text.split()
+    if not words:
+        return "null", ""
+    ff = font_file()
+    fontfile = channels.hook_fontfile(FONTS[font_name()][0])
+    max_w = 1080 - 2 * 50
+    size, lines, font = 160, None, None
+    while size >= 84:
+        font = ImageFont.truetype(str(ff), size)
+        bw = max(6, round(size / 11))
+        lines = _lines(words, font, max_w - 2 * bw)
+        if lines:
+            break
+        size -= 6
+    if not lines:                                   # very long words: smallest size, one word per line max 2 lines
+        lines = [words[:len(words) // 2 or 1], words[len(words) // 2 or 1:]]
+    bw = max(6, round(size / 11))
+    asc, desc = font.getmetrics()
+    cap = font.getbbox("H")[3] - font.getbbox("H")[1]
+    line_h = round(cap * 1.18)
+    block_h = line_h * (len(lines) - 1) + cap
+    if anchor == "facecam_edge":
+        top = TOP_H - block_h // 2                  # centred on the facecam/gameplay line: covers less of the face
+        why = "centred on the facecam's lower edge (first 3 s)"
+    elif anchor.startswith("y:"):                   # layouts v2: the layout says where the free space is
+        top = int(float(anchor.split(":")[1]))
+        why = f"top at y {top} (free area of this layout, first 3 s)"
+    else:
+        top = int(1920 * 0.08)
+        why = "top safe margin (8%) (no facecam panel in this layout)"
+    k = key_index(words)
+    sp = font.getlength(" ")
+    parts, idx = [], 0
+    hook_key = YELLOW.replace("#", "0x")
+    for li, ln in enumerate(lines):
+        lw = sum(font.getlength(w) for w in ln) + sp * (len(ln) - 1)
+        x = (1080 - lw) / 2
+        # drawtext puts the text's top at y using the font ascent: shift so all capitals share one baseline
+        y_cap_top = top + li * line_h
+        y = y_cap_top - (asc - cap)
+        for w in ln:
+            colour = hook_key if idx == k else "0xFFFFFF"
+            parts.append(f"drawtext=fontfile='{fontfile}':text='{w}':fontsize={size}:fontcolor={colour}:borderw={bw}:"
+                         f"bordercolor=black:x={x:.0f}:y={y:.0f}:y_align=font:enable='lt(t,3)'")
+            x += font.getlength(w) + sp
+            idx += 1
+    return ",".join(parts), f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"
+
+
+# ===================== hooks =====================
+def neutral_hook(display, game=""):
+    """A hook that claims nothing: streamer (+ game). 3-6 words."""
+    import hooks_v2
+    who = hooks_v2.clean(display or "")
+    g = hooks_v2.short_game(game or "")
+    for t in ([f"WATCH {who} IN {g}"] if who and g else []) + ([f"WATCH THIS {who} MOMENT"] if who else []) + \
+            ([f"A MOMENT IN {g}"] if g else []) + ["WATCH THIS MOMENT"]:
+        if 3 <= len(t.split()) <= 6 and len(t) <= 32:
+            return t
+    return "WATCH THIS MOMENT"
+
+
+NEUTRAL_RE = re.compile(r"^(WATCH .+ IN .+|WATCH THIS .*MOMENT|A MOMENT IN .+)$")
+
+
+def is_neutral(text):
+    return bool(NEUTRAL_RE.match((text or "").upper()))
+
+
+def filter_options(opts, sig):
+    """Viral rules on top of the grounding check: 3-6 words, no 'always allowed' library hooks (they claim things
+    the clip may not show). Returns (kept options, neutral option)."""
+    if opts and all(o.get("v3") for o in opts):          # v3 already applies these rules (and adds neutral ones)
+        kept = [o for o in opts if not o.get("neutral")]
+        n = next((o for o in opts if o.get("neutral")), None)
+        return kept, n or {"text": neutral_hook(sig.get("display") or sig.get("streamer"), sig.get("game")),
+                           "support": "neutral hook", "neutral": True, "grounded": True}
+    kept = [o for o in opts if 3 <= len(o["text"].split()) <= 6 and o.get("signal") != "any"]
+    mot = sig.get("motion")
+    import channels
+    if mot is not None and mot < channels.STILL:          # menu / lobby / scoreboard: no hype claims
+        kept = [o for o in kept if o.get("quote") or o.get("signal") == "tip"]
+    n = neutral_hook(sig.get("display") or sig.get("streamer"), sig.get("game"))
+    neutral = {"text": n, "support": "neutral hook: no strong grounded option fits (only the streamer"
+                                     + (" and game" if sig.get("game") else "") + " named)",
+               "neutral": True, "grounded": True}
+    return kept, neutral
+
+
+def source_motion(source, start, dur, face=None):
+    """Average change between key frames of the original 16:9 picture (facecam box blacked out).
+    Fast: only key frames are decoded. None if it could not be measured."""
+    vf = "scale=192:-2"
+    if face and not face.get("flag"):
+        vf = (f"drawbox=x=iw*{face['x']:.4f}:y=ih*{face['y']:.4f}:w=iw*{face['w']:.4f}:h=ih*{face['h']:.4f}:"
+              f"color=black:t=fill,") + vf
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-skip_frame", "nokey", "-ss", f"{start:.2f}",
+                            "-t", f"{dur:.2f}", "-i", str(source), "-an", "-threads", "1", "-vf",
+                            vf + ",signalstats,metadata=print:key=lavfi.signalstats.YDIF:file=-", "-f", "null", "-"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                           creationflags=jobs.NO_WINDOW)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    vals = [float(v) for v in re.findall(r"YDIF=([\d.]+)", r.stdout)]
+    return round(sum(vals[1:]) / len(vals[1:]), 2) if len(vals) > 2 else None
+
+
+# ===================== titles =====================
+def _title_case(hook):
+    small = {"A", "AN", "THE", "IN", "ON", "OF", "TO", "AND", "OR", "AT"}
+    out = []
+    for i, w in enumerate(hook.replace("’", "'").split()):
+        out.append(w.lower() if i and w in small else (w if re.search(r"\d", w) else w.capitalize()))
+    return " ".join(out)
+
+
+def grounded_hook(c):
+    """The hook really shown on the clip (or its best grounded option), unless it is the neutral one."""
+    import publish
+    for x in [c] + [y for y in store.family(store.family_root(c) or c) if y["id"] != c["id"]]:
+        info = publish.read_info(x)
+        shown = ((info.get("layout") or {}).get("hook_on_screen") or {})
+        if shown.get("text") and not shown.get("neutral"):
+            return shown["text"]
+        opts = [o for o in info.get("hook_options_v2") or info.get("hook_options") or []
+                if o.get("text") and (o.get("support") or o.get("why")) and not o.get("neutral")]
+        if opts and 3 <= len(opts[0]["text"].split()) <= 6:
+            return opts[0]["text"]
+    return ""
+
+
+def title_options(f, hook=""):
+    """Candidate titles (best first), each <= 60 characters, never the raw stream title."""
+    import publish
+    disp, game = f["display"], (f.get("game") or "").strip()
+    import hooks_v2
+    g = hooks_v2.short_game(game).title().replace("Gta", "GTA") if game else ""
+    quote = publish.best_quote(f.get("transcript"), f.get("words") or [])
+    cands = []
+    if quote:
+        q = quote.rstrip(".")
+        cands += [f'{disp}: "{q}"', f'"{q}" ({g})' if g else "", f'"{q}"']
+    if hook:
+        h = _title_case(hook)
+        cands += [f"{h} | {disp}" + (f" ({g})" if g else ""), f"{h} | {disp}", h]
+    mood, _ = publish.chat_mood(f)
+    if mood == "laugh":
+        cands.append(f"{disp} had chat laughing" + (f" in {g}" if g else ""))
+    cands += [f"{disp} in {g}" if g else "", f"{disp} on stream", f"{disp} clip"]
+    return [c for c in cands if c and len(c) <= TITLE_MAX]
+
+
+def hashtags(f, ch=None, mood=None):
+    """3-5 hashtags: streamer, game (GTA tags only when the category really is GTA 6), mood, channel tags."""
+    import publish
+    tags = [publish.tag(f["streamer"])]
+    game = (f.get("game") or "").strip()
+    if publish.is_gta6(game):
+        tags += (ch["gta_hashtags"].split()[:2] if ch and ch.get("gta_hashtags") else ["#gta6", "#gtavi"])
+    elif game:
+        tags.append(publish.tag(game))
+    tags += {"laugh": ["#funny"], "hype": ["#hype"], "shock": ["#reaction"]}.get(mood, [])
+    if ch and ch.get("hashtags"):
+        tags += ch["hashtags"].split()
+    tags += ["#gaming", "#twitch", "#clips"]
+    seen, out = set(), []
+    for t in tags:
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out[:5]
+
+
+def make_meta(f, ch=None, hook=""):
+    """Viral title / description / hashtags. Truthful: transcript, chat, grounded hook, stream info."""
+    import publish
+    disp, game = f["display"], (f.get("game") or "").strip()
+    title = title_options(f, hook)[0]
+    quote = publish.best_quote(f.get("transcript"), f.get("words") or [])
+    mood, _ = publish.chat_mood(f)
+    link = f.get("source") or ""
+    lines = [f"{disp} on Twitch" + (f" playing {game}" if game else "") + (f", {f['day']}." if f.get("day") else ".")]
+    if quote:
+        lines.append(f'Said in the clip: "{quote}"')
+    lines.append(f"Credit: clip from {disp}'s stream" + (f": {link}" if link else "") + ".")
+    if f.get("transcript"):
+        lines.append("Captions are automatic and may contain mistakes.")
+    return {"title": title, "description": "\n".join(lines), "hashtags": " ".join(hashtags(f, ch, mood))}
+
+
+def short_title(c):
+    """<= 60 characters for the post pack when the saved title is longer (never cut with '...')."""
+    import publish
+    f = publish.facts(c)
+    return title_options(f, grounded_hook(c))[0]
+
+
+# ===================== upload copies (< 9 MB) =====================
+def upload_dir(clip_path):
+    return Path(clip_path).parent / "Upload copies"
+
+
+UPLOAD_TARGET = int(9.3 * 1024 * 1024)        # 9.3 MiB (9,751,756 bytes): the size the two-pass encode aims for
+UPLOAD_HARD = int(9.5 * 1024 * 1024)          # never above 9.5 MiB (9,961,472 bytes, still under 10 MB)
+UPLOAD_FPS = 30
+UPLOAD_AUDIO_K = 96
+UPLOAD_SIZES = {"1080": "1080x1920", "720": "720x1280"}
+
+
+def upload_res():
+    v = str(store.get_setting("upload_res", "1080"))
+    return v if v in UPLOAD_SIZES else "1080"
+
+
+def encode_upload(worker, jid, src, out, dur, res="1080", preset="slow"):
+    """Two-pass x264 (slow preset), 30 fps, AAC 96 kbit/s, aimed at 9.3 MiB. The full-quality clip is only read.
+    Both streams start at 0 (checked). Returns {"file", "size", "video_kbps", "resolution", "tries", ...}."""
+    src, out = Path(src), Path(out)
+    w, h = UPLOAD_SIZES[res].split("x")
+    vf = f"fps={UPLOAD_FPS}" + ("" if res == "1080" else f",scale={w}:{h}:flags=lanczos") + ",setpts=PTS-STARTPTS"
+    # container overhead ~0.6%: aim the video so video + audio + mp4 boxes land on the target
+    budget = (UPLOAD_TARGET * 0.994 * 8 / dur - UPLOAD_AUDIO_K * 1000) / 1000
+    log = out.with_name(f"piece_2pass_{jid}")
+    t0 = time.time()
+    for attempt in range(3):
+        v_k = int(budget * (0.95 ** attempt))
+        if v_k < 300:
+            raise jobs.Fail(f"The clip is too long ({dur:.0f} s) for a good copy of about 9.3 MiB.")
+        common = ["-map", "0:v:0", "-vf", vf, "-c:v", "libx264", "-preset", preset, "-b:v", f"{v_k}k",
+                  "-pix_fmt", "yuv420p", "-threads", "3", "-passlogfile", str(log)]
+        try:
+            worker.step(jid, f"Upload copy {UPLOAD_SIZES[res]} @ {UPLOAD_FPS} fps: pass 1 of 2 ({v_k} kbit/s, "
+                             f"try {attempt + 1})...")
+            code, lines = worker.run(jid, ["ffmpeg", "-y", "-loglevel", "error", "-i", src, *common, "-pass", "1",
+                                           "-an", "-f", "null", "-"], step="Upload copy pass 1: ")
+            if code != 0:
+                raise jobs.Fail("Upload copy pass 1 failed. " + jobs.last_error(lines))
+            tmp = jobs.temp_name(out)
+            worker.step(jid, f"Upload copy {UPLOAD_SIZES[res]}: pass 2 of 2...")
+            code, lines = worker.run(jid, ["ffmpeg", "-n", "-loglevel", "error", "-i", src, *common, "-pass", "2",
+                                           "-map", "0:a:0?", "-af", "asetpts=PTS-STARTPTS", "-c:a", "aac",
+                                           "-b:a", f"{UPLOAD_AUDIO_K}k", "-movflags", "+faststart", tmp],
+                                     step="Upload copy pass 2: ")   # no avoid_negative_ts: it shifts both streams
+        finally:
+            for f in out.parent.glob(f"{log.name}*"):
+                f.unlink(missing_ok=True)
+        if code != 0 or not tmp.exists():
+            tmp.unlink(missing_ok=True)
+            raise jobs.Fail("Making the upload copy failed. " + jobs.last_error(lines))
+        try:
+            sync = jobs.av_check(tmp, "upload copy")
+        except jobs.Fail:
+            tmp.unlink(missing_ok=True)
+            raise
+        size = tmp.stat().st_size
+        if size <= UPLOAD_HARD:
+            final = jobs.finish_output(tmp, out)
+            return {"file": final.name, "size": size, "size_mib": round(size / 1048576, 2), "video_kbps": v_k,
+                    "audio_kbps": UPLOAD_AUDIO_K, "fps": UPLOAD_FPS, "resolution": UPLOAD_SIZES[res],
+                    "encode": f"x264 two-pass, preset {preset}", "tries": attempt + 1, "sync_check": sync,
+                    "seconds": round(time.time() - t0, 1)}
+        tmp.unlink(missing_ok=True)
+    raise jobs.Fail("Could not get the upload copy under 9.5 MiB in 3 tries.")
+
+
+def after_captions(worker, cid):
+    if not store.get_setting("upload_copy_auto", True):
+        return
+    if any(j["params"].get("clip_id") == cid for j in store.open_jobs("upload_copy")):
+        return
+    c = store.clip(cid)
+    if c:
+        worker.submit("upload_copy", f"Upload copy (about 9.3 MiB, 30 fps): {Path(c['path']).name}", {"clip_id": cid}, prio=jobs.LOW)
+
+
+def upload_copy_job(worker, jid, p):
+    """H.264 copy under 9 MB in 'Upload copies' next to the clip / post pack. The original is never touched."""
+    import captions
+    import publish
+    c = store.clip(p["clip_id"])
+    if not c or not Path(c["path"]).exists():
+        raise jobs.Fail("That clip is gone.")
+    src = Path(c["path"])
+    probe = jobs.ffprobe(src)
+    dur = probe.get("duration") or c.get("duration") or 0
+    if not dur:
+        raise jobs.Fail("Could not read the clip length.")
+    folder = upload_dir(src)
+    folder.mkdir(exist_ok=True)
+    out = captions.free_name(folder / f"{src.stem}_upload.mp4")
+    res = encode_upload(worker, jid, src, out, dur, upload_res())
+    out = folder / res["file"]
+    info = publish.read_info(c)
+    info["upload_copy"] = {**res, "folder": folder.name, "made_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    publish.write_info(c["path"], info)
+    return "done", (f"Upload copy: Upload copies\\{out.name} ({res['size'] / 1e6:.1f} MB"
+                    + (f", {res.get('resolution')}" if res.get("resolution") else "") + "). Original kept."), {}

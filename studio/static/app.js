@@ -1,0 +1,1718 @@
+"use strict";
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+let CSRF = null, page = "streamers", currentSession = null, watchJob = null, lastJobs = [];
+const timers = {};
+
+// ---------- helpers ----------
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const hms = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+const gb = (b) => (b == null ? "N/A" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB");
+const ago = (t) => { if (!t) return "never"; const s = Math.round(Date.now() / 1000 - t); return s < 60 ? `${s}s ago` : `${Math.round(s / 60)} min ago`; };
+
+async function api(path, opts = {}) {
+  const o = { method: opts.method || "GET", headers: {} };
+  if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
+  if (o.method !== "GET") o.headers["X-CSRF"] = CSRF || "";
+  let r;
+  try { r = await fetch(path, o); } catch { throw new Error("The app is not responding. Is it still running?"); }
+  let d = {};
+  try { d = await r.json(); } catch { /* not json */ }
+  if (r.status === 401 && path !== "/api/login") { showAuth(false); throw new Error("Please log in."); }
+  if (!r.ok || d.ok === false) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+
+function toast(msg, isBad = false) {
+  const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (isBad ? " bad" : "");
+  clearTimeout(timers.toast); timers.toast = setTimeout(() => (t.className = "toast"), 3500);
+}
+
+function confirmBox(text) {
+  return new Promise((res) => {
+    $("#modalText").textContent = text; $("#modal").classList.remove("hidden");
+    const done = (v) => { $("#modal").classList.add("hidden"); $("#modalYes").onclick = $("#modalNo").onclick = null; res(v); };
+    $("#modalYes").onclick = () => done(true); $("#modalNo").onclick = () => done(false);
+  });
+}
+
+// ---------- auth ----------
+let setupMode = false;
+function showAuth(setup) {
+  setupMode = setup;
+  $("#shell").classList.add("hidden"); $("#auth").classList.remove("hidden");
+  $("#authText").textContent = setup ? "First start: choose a password (8+ characters). It is stored hashed on this PC only." : "Enter your password.";
+  $("#pw2wrap").classList.toggle("hidden", !setup);
+  $("#authBtn").textContent = setup ? "Set password" : "Log in";
+  $("#pw1").autocomplete = setup ? "new-password" : "current-password";
+  $("#pw1").value = $("#pw2").value = ""; $("#authErr").textContent = ""; $("#pw1").focus();
+}
+$("#authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const d = setupMode
+      ? await api("/api/setup", { method: "POST", body: { password: $("#pw1").value, confirm: $("#pw2").value } })
+      : await api("/api/login", { method: "POST", body: { password: $("#pw1").value } });
+    CSRF = d.csrf; enterApp();
+  } catch (err) { $("#authErr").textContent = err.message; }
+});
+$("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); CSRF = null; showAuth(false); };
+
+function enterApp() {
+  $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
+  go(page); pollJobs();
+}
+
+// ---------- navigation ----------
+$$(".nav").forEach((b) => (b.onclick = () => go(b.dataset.page)));
+function go(p) {
+  page = p;
+  $$(".nav").forEach((b) => b.classList.toggle("active", b.dataset.page === p));
+  $$(".page").forEach((s) => s.classList.toggle("active", s.id === "page-" + p));
+  clearInterval(timers.sys); clearInterval(timers.live); clearInterval(timers.livepage); clearInterval(timers.av);
+  if (p === "autovod") { loadAutoVod(true); timers.av = setInterval(() => loadAutoVod(false), 3000); }
+  if (p === "live") { loadLive(); loadRecordings(); timers.livepage = setInterval(loadLive, 3000); }
+  if (p === "streamers") { loadStreamers(true); loadLayoutProfiles(); timers.live = setInterval(loadStreamers, 5000); }
+  if (p === "vod") loadVodPage();
+  clearInterval(timers.old);
+  if (p === "old") { loadOld(true); timers.old = setInterval(() => loadOld(false), 3000); }
+  if (p === "library") loadLibrary();
+  if (p === "review") loadReview();
+  if (p === "system") { loadSystem(); timers.sys = setInterval(loadSystem, 3000); }
+  if (p === "settings") { loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
+}
+$$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
+
+// ---------- streamers ----------
+let editing = false;
+async function loadStreamers(force) {
+  // don't redraw while you type, or over a form with unsaved changes (incl. a half-filled Add form)
+  if (force !== true && (editing || adding || document.querySelector(".scard[data-dirty]"))) return;
+  const d = await api("/api/streamers").catch((e) => toast(e.message, true));
+  if (!d) return;
+  $("#checkLive").disabled = d.checking;
+  $("#checkLive").textContent = d.checking ? "Checking..." : "Check LIVE status";
+  $("#liveInfo").textContent = `Checks run one streamer at a time with streamlink, ${d.min_age}s minimum between checks of the same streamer.`;
+  lastStreamers = d;
+  const q = ($("#sSearch")?.value || "").trim().toLowerCase(), sort = $("#sSort")?.value || "slot";
+  const match = (s) => !q || [s.username, s.display_name, s.note].some((v) => (v || "").toLowerCase().includes(q));
+  const sorters = { name: (a, b) => (a.display_name || a.username).localeCompare(b.display_name || b.username),
+    live: (a, b) => ((b.live || {}).state === "LIVE") - ((a.live || {}).state === "LIVE"), perm: (a, b) => b.permission - a.permission, slot: (a, b) => a.slot - b.slot };
+  const all = d.streamers.slice().sort(sorters[sort] || sorters.slot);
+  const active = all.filter((s) => !s.archived && match(s)), arch = all.filter((s) => s.archived && match(s));
+  $("#streamerCount").textContent = `${active.length} active${arch.length ? `, ${arch.length} archived` : ""}`;
+  $("#streamerGrid").innerHTML = (adding ? streamerForm({}, d) : "") + active.map((s) => streamerForm(s, d)).join("")
+    + (!active.length && !adding ? '<p class="muted">No streamers yet. Press "Add streamer".</p>' : "");
+  $("#archivedGrid").innerHTML = arch.map((s) => streamerForm(s, d)).join("");
+  $("#archivedBox").classList.toggle("hidden", !arch.length);
+  $("#removedList").innerHTML = (d.removed || []).length ? "Removed earlier (rows with notes saved in the database; clips kept): "
+    + d.removed.map((r) => `${esc(r.username)} (${new Date(r.removed * 1000).toLocaleDateString()})`).join(", ") : "";
+  renderFacecamResults(d.streamers.filter((s) => !s.archived && (s.platform || "twitch") === "twitch"));
+  $$(".scard").forEach((f) => {
+    f.addEventListener("focusin", () => (editing = true));
+    f.addEventListener("focusout", () => setTimeout(() => (editing = !!document.activeElement.closest(".scard")), 0));
+    f.addEventListener("submit", saveStreamer);
+    f.addEventListener("input", () => (f.dataset.dirty = "1"));
+    f.addEventListener("change", () => (f.dataset.dirty = "1"));
+    if (f.platform) f.platform.addEventListener("change", () => platformHints(f));
+  });
+}
+let adding = false, lastStreamers = null;
+const opt = (obj, cur) => Object.entries(obj || {}).map(([k, v]) => `<option value="${k}" ${String(cur) === String(k) ? "selected" : ""}>${esc(v)}</option>`).join("");
+function streamerForm(s, d) {
+  const isNew = !s.slot, plat = s.platform || "twitch", tw = plat === "twitch";
+  const l = s.live, st = l ? l.state : "";
+  const badge = isNew ? '<span class="badge">NEW</span>' : s.archived ? '<span class="badge">ARCHIVED</span>'
+    : !tw ? '<span class="badge">YOUTUBE</span>'
+    : l && l.checking ? '<span class="badge">CHECKING...</span>'
+    : st === "LIVE" ? '<span class="badge live">LIVE</span>' : st === "OFFLINE" ? '<span class="badge off">OFFLINE</span>' : '<span class="badge">N/A</span>';
+  const detail = isNew || !tw || !l ? "" : `${esc(l.detail || "")}${l.category ? " · " + esc(l.category) : ""}${l.checked ? ` <span class="muted small">(checked ${ago(l.checked)})</span>` : ""}`;
+  const input = isNew ? "" : tw ? s.username : (s.source || s.username);
+  const langs = Object.fromEntries(Object.entries(d.languages || {}).map(([k, v]) =>
+    [k, v + (k !== "off" && !(d.caption_models || []).includes(k) ? " (no caption model yet)" : "")]));
+  const chans = Object.fromEntries([["", "None (automatic)"], ...(d.channels || []).map((c) => [c.id, c.name])]);
+  const showFace = !isNew && !s.archived && tw && s.username;
+  return `<form class="card scard ${s.permission ? "perm" : ""} ${s.archived ? "archived" : ""}" data-slot="${isNew ? "new" : s.slot}">
+    <div class="top"><span class="slot"><b>${esc(s.display_name || s.username || "New streamer")}</b>${isNew ? "" : ` · #${s.slot}`}</span>${badge}</div>
+    <div class="row tight"><label>Platform <select name="platform">${opt(d.platforms, plat)}</select></label>
+      <label class="grow">Display name <input name="display_name" maxlength="60" value="${esc(s.display_name || "")}" placeholder="optional, e.g. Carry"></label></div>
+    <label><span class="lbl-in">${tw ? "Twitch username or link" : "YouTube @handle, channel link, or live/video link"}</span>
+      <input name="input" value="${esc(input)}" placeholder="${tw ? "e.g. xqc or https://www.twitch.tv/xqc" : "e.g. @creatorname or https://www.youtube.com/@creatorname"}"></label>
+    <p class="warn-text small yt-note ${tw ? "hidden" : ""}">YouTube's terms limit downloading videos without permission. Only add creators who gave you permission, and keep proof in the note. Live recording and video clipping for YouTube come in the next stage; for now the creator is saved only.</p>
+    <div class="detail small">${detail}</div>
+    <div class="row tight"><label class="grow">Speech language <select name="language">${opt(langs, s.language || "en")}</select></label>
+      <label class="grow">Content <select name="content_type">${opt(d.content_types, s.content_type || "gaming")}</select></label></div>
+    <div class="row tight"><label class="grow" title="For Hindi, Telugu and other non-English speech">Caption output <select name="caption_output">${opt(d.caption_outputs, s.caption_output || "original")}</select></label>
+      <label class="grow">Speech model <select name="caption_model">${opt(d.caption_model_choices, s.caption_model || "")}</select></label></div>
+    ${tw ? `<label>Recording quality cap <select name="quality_cap">${opt(d.quality_caps, s.quality_cap || "")}</select></label>` : ""}
+    <label title="Used when a clip has no clear signal for a special layout. A clip's own signals (reaction, crash, wide action...) still override it.">Default layout <select name="layout_default">${opt(d.layout_choices || { "": "Auto" }, s.layout_default || "")}</select></label>
+    <label>Default channel (used when no channel is clearly ahead) <select name="default_channel">${opt(chans, s.default_channel ?? "")}</select></label>
+    <label class="check"><input type="checkbox" name="permission" ${s.permission ? "checked" : ""}> Permission confirmed <span class="muted small">(nothing is clipped until ticked)</span></label>
+    ${showFace ? `<div class="facerow"><span class="${s.facecam_flag ? "err" : s.facecam ? "ok-text" : "warn-text"}">${s.facecam_flag ? "Facecam box FLAGGED (not used)" : s.facecam ? ((s.facecam_source || "").startsWith("auto") ? "Auto facecam box saved" : "Facecam box saved (Split layout)") : "No facecam box: clips use Blurred"}</span>
+      <button type="button" class="btn small facebtn" ${s.permission ? "" : 'disabled title="Tick Permission confirmed first"'}>Facecam box</button>
+      <button type="button" class="btn small fcauto" ${s.permission ? "" : "disabled"} title="${s.has_recording ? "Find the camera in this streamer's recordings" : "No recording yet: uses 25 s of the live stream"}">Auto-detect</button></div>` : ""}
+    <label>Note: proof of permission (who, when, where) <textarea name="note" maxlength="500">${esc(s.note || "")}</textarea></label>
+    <div class="row end"><span class="msg small"></span>
+      ${isNew ? '<button type="button" class="btn small ghost scancel">Cancel</button><button class="btn small primary">Add</button>'
+        : `<button type="button" class="btn small sarchive">${s.archived ? "Bring back" : "Archive"}</button>
+           <button type="button" class="btn small danger sremove">Remove</button><button class="btn small primary">Save</button>`}</div>
+  </form>`;
+}
+function platformHints(f) {
+  const tw = f.platform.value === "twitch";
+  f.querySelector(".lbl-in").textContent = tw ? "Twitch username or link" : "YouTube @handle, channel link, or live/video link";
+  f.input.placeholder = tw ? "e.g. xqc or https://www.twitch.tv/xqc" : "e.g. @creatorname or https://www.youtube.com/@creatorname";
+  f.querySelector(".yt-note").classList.toggle("hidden", tw);
+}
+function streamerBody(f) {
+  return { platform: f.platform.value, input: f.input.value, display_name: f.display_name.value, language: f.language.value,
+    content_type: f.content_type.value, default_channel: f.default_channel.value, permission: f.permission.checked, note: f.note.value,
+    caption_output: f.caption_output.value, caption_model: f.caption_model.value, quality_cap: f.quality_cap ? f.quality_cap.value : "",
+    layout_default: f.layout_default ? f.layout_default.value : "" };
+}
+async function saveStreamer(e) {
+  e.preventDefault();
+  const f = e.target, msg = f.querySelector(".msg"), isNew = f.dataset.slot === "new";
+  try {
+    if (isNew) await api("/api/streamers", { method: "POST", body: streamerBody(f) });
+    else await api(`/api/streamers/${f.dataset.slot}`, { method: "PUT", body: streamerBody(f) });
+    if (isNew) adding = false;
+    editing = false; toast(isNew ? "Added." : "Saved."); loadStreamers(true);
+  } catch (err) { msg.className = "err small"; msg.textContent = err.message; }
+}
+$("#addStreamer").onclick = () => { adding = true; editing = false; loadStreamers(true).then(() => { const f = $('.scard[data-slot="new"]'); if (f) { f.scrollIntoView({ block: "center" }); f.input.focus(); } }); };
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".scancel, .sarchive, .sremove");
+  if (!b) return;
+  const f = b.closest(".scard"), slot = f.dataset.slot;
+  if (b.classList.contains("scancel")) { adding = false; editing = false; loadStreamers(true); return; }
+  const s = (lastStreamers?.streamers || []).find((x) => String(x.slot) === slot) || {};
+  const who = s.display_name || s.username || "this streamer";
+  const rec = s.recording_now ? " Their live recording is stopped first (the recording so far is kept)." : "";
+  try {
+    if (b.classList.contains("sarchive")) {
+      const on = !s.archived;
+      if (on && !(await confirmBox(`Archive ${who}? Nothing new is recorded or clipped for them until you bring them back.${rec} Their recordings, clips and note are kept.`))) return;
+      const d = await api(`/api/streamers/${slot}/archive`, { method: "POST", body: { on } });
+      toast((on ? "Archived." : "Brought back. Permission is still as it was.") + (d.note ? " " + d.note : ""));
+    } else {
+      if (!(await confirmBox(`Remove ${who} from the list?${rec} Their recordings and clips are NOT deleted: they stay in the Library under "${s.username}". The row and permission note are kept in the database as proof. (Tip: Archive keeps them on this page instead.)`))) return;
+      const d = await api(`/api/streamers/${slot}`, { method: "DELETE" });
+      toast(`Removed. ${d.clips_kept} clip(s) kept in the Library.` + (d.note ? " " + d.note : ""));
+    }
+    editing = false; loadStreamers(true);
+  } catch (err) { toast(err.message, true); }
+});
+function renderFacecamResults(list) {
+  const rows = list.filter((s) => s.username);
+  if (!rows.length) { $("#fcResults").innerHTML = '<p class="muted small">No Twitch streamers.</p>'; return; }
+  $("#fcResults").innerHTML = `<table><thead><tr><th>Streamer</th><th>Result</th><th>Why</th><th>Frame</th></tr></thead><tbody>${rows.map((s) => {
+    const a = s.facecam_auto;
+    const res = s.facecam_flag ? '<span class="tag live">FLAGGED</span>' : s.facecam ? `<span class="tag done">${(s.facecam_source || "").startsWith("auto") ? "AUTO BOX" : "BOX (manual)"}</span>`
+      : a ? '<span class="tag review">NEEDS MANUAL BOX</span>' : '<span class="tag">NOT CHECKED</span>';
+    const why = s.facecam_flag || (a ? `${a.reason} (${a.source}; ${a.seconds} s)` : (s.has_recording ? "Not run yet." : "No recording on this PC yet: use Auto-detect while they are live, or draw the box."));
+    return `<tr data-slot="${s.slot}"><td>${esc(s.username)}</td><td>${res}</td><td class="small">${esc(why)}</td>
+      <td>${a ? `<a href="/api/facecam/${s.slot}/auto.jpg?v=${Math.round(a.when)}" target="_blank" class="small">view frame</a>` : ""}</td></tr>`;
+  }).join("")}</tbody></table>`;
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".fcauto");
+  if (!b) return;
+  const card = b.closest(".scard"), slot = card.dataset.slot;
+  const s = (await api("/api/streamers")).streamers.find((x) => String(x.slot) === slot);
+  try {
+    await api(`/api/facecam/${slot}/auto`, { method: "POST", body: { source: s && s.has_recording ? "recording" : "live" } });
+    toast("Auto-detect added to the queue (about 40 s)."); pollJobs();
+  } catch (err) { toast(err.message, true); }
+});
+$("#fcAutoAll").onclick = async () => {
+  try {
+    const d = await api("/api/facecam/auto_all", { method: "POST", body: {} });
+    toast(`Queued: ${d.queued.join(", ") || "none"}.` + (d.skipped.length ? ` No recording yet: ${d.skipped.join(", ")}.` : "")); pollJobs();
+  } catch (err) { toast(err.message, true); }
+};
+$("#fcReset").onclick = async () => {
+  if (!(await confirmBox("Clear ALL saved facecam boxes? They are copied to a backup table first. Clips use the Blurred layout until new boxes are saved."))) return;
+  try { const d = await api("/api/facecam/reset_all", { method: "POST", body: {} }); toast(`Cleared: ${d.cleared.join(", ") || "none"}.`); editing = false; loadStreamers(); }
+  catch (err) { toast(err.message, true); }
+};
+$("#checkLive").onclick = async () => { await api("/api/streamers/check", { method: "POST" }).catch((e) => toast(e.message, true)); editing = false; loadStreamers(); };
+
+// ---------- clip a VOD ----------
+async function loadVodPage() {
+  const [s, d, ss] = await Promise.all([api("/api/streamers"), api("/api/defaults"), api("/api/sessions")]).catch((e) => { toast(e.message, true); return []; });
+  if (!s) return;
+  const prev = $("#vodStreamer").value;
+  $("#vodStreamer").innerHTML = s.streamers.filter((x) => x.username && !x.archived && (x.platform || "twitch") === "twitch").map((x) =>
+    `<option value="${x.slot}" ${x.permission ? "" : "disabled"}>${esc(x.username)}${x.permission ? "" : " (permission not confirmed)"}</option>`).join("")
+    || '<option value="">No streamers - add one on the Streamers page</option>';
+  if (prev && [...$("#vodStreamer").options].some((o) => o.value === prev && !o.disabled)) $("#vodStreamer").value = prev;
+  else { const first = [...$("#vodStreamer").options].find((o) => !o.disabled); if (first) $("#vodStreamer").value = first.value; }
+  for (const [id, k] of [["#sTop", "top"], ["#sBefore", "before"], ["#sAfter", "after"], ["#sGap", "gap"]]) if (!$(id).value) $(id).value = d.settings[k];
+  const pv = $("#vidStreamer").value;
+  $("#vidStreamer").innerHTML = s.streamers.filter((x) => x.username && !x.archived).map((x) =>
+    `<option value="${esc(x.username)}" ${x.permission ? "" : "disabled"}>${esc(x.display_name || x.username)} (${esc(x.platform || "twitch")})${x.permission ? "" : " - permission not confirmed"}</option>`).join("");
+  if (pv) $("#vidStreamer").value = pv;
+  window._sessions = ss.sessions;
+  $("#sessionPick").innerHTML = ss.sessions.map((x) => `<option value="${x.id}">${esc(x.streamer)} · VOD ${esc(x.vod)} · ${new Date(x.created * 1000).toLocaleString()}</option>`).join("") || '<option value="">none yet</option>';
+  if (currentSession && ss.sessions.some((x) => x.id === currentSession)) $("#sessionPick").value = currentSession;
+  showSession(Number($("#sessionPick").value) || null);
+  renderVodJob();
+}
+$("#vidGo").onclick = async () => {
+  const m = $("#vidMsg");
+  try {
+    const d = await api("/api/video", { method: "POST", body: { streamer: $("#vidStreamer").value, kind: $("#vidKind").value,
+      source: $("#vidSource").value, top: $("#vidTop").value, minutes: $("#vidMin").value } });
+    m.className = "msg ok"; m.textContent = "Added to the queue. Clips appear in the Library as Needs review."; pollJobs();
+  } catch (err) { m.className = "msg err"; m.textContent = err.message; }
+};
+$("#sessionPick").onchange = () => showSession(Number($("#sessionPick").value) || null);
+
+function showSession(id) {
+  currentSession = id;
+  const s = (window._sessions || []).find((x) => x.id === id);
+  $("#cutTopBtn").disabled = !s;
+  if (!s) { $("#sessionInfo").textContent = ""; $("#moments").innerHTML = '<p class="muted">No moments yet. Paste a VOD link above and press Find moments.</p>'; return; }
+  const i = s.info || {};
+  $("#sessionInfo").innerHTML = `<b>${esc(i.display_name || s.streamer)}</b> · ${esc(s.title || "untitled")} · ${i.messages != null ? i.messages.toLocaleString() + " chat messages" : "messages N/A"} · length ${esc(i.length || "N/A")} · found with top ${s.settings.top}, gap ${s.settings.gap}s`;
+  const byScore = [...s.moments].sort((a, b) => b.score - a.score).map((m) => m.t);
+  $("#moments").innerHTML = s.moments.length ? `<table><thead><tr><th>Rank</th><th>Time</th><th>Messages (10 s)</th><th>Score</th><th>Clip (with settings above)</th><th></th></tr></thead><tbody>${
+    s.moments.map((m) => `<tr><td>#${byScore.indexOf(m.t) + 1}</td><td><b>${hms(m.t)}</b></td><td>${m.msgs}</td><td>${m.score}x normal</td>
+      <td class="muted cliprange" data-t="${m.t}"></td><td><button class="btn small primary cut1" data-t="${m.t}">Cut clip</button></td></tr>`).join("")}</tbody></table>`
+    : '<p class="muted">No clear chat spikes were found in this VOD.</p>';
+  $$(".cut1").forEach((b) => (b.onclick = () => cutOne(Number(b.dataset.t))));
+  updateRanges();
+}
+function updateRanges() {
+  const b = Number($("#sBefore").value) || 0, a = Number($("#sAfter").value) || 0;
+  $$(".cliprange").forEach((td) => { const t = Number(td.dataset.t); td.textContent = `${hms(t - b)} to ${hms(t + a)} (${Math.min(t, b) + a}s)`; });
+}
+["#sBefore", "#sAfter"].forEach((id) => $(id).addEventListener("input", updateRanges));
+
+const vodSettings = () => ({ top: $("#sTop").value, before: $("#sBefore").value, after: $("#sAfter").value, gap: $("#sGap").value, hook: $("#sHook").value });
+
+async function startFind(confirm = false) {
+  $("#vodErr").textContent = "";
+  try {
+    const d = await api("/api/find", { method: "POST", body: { slot: $("#vodStreamer").value, vod: $("#vodLink").value, settings: vodSettings(), confirm } });
+    watchJob = d.job_id; toast("Added to the queue."); pollJobs();
+  } catch (err) { $("#vodErr").textContent = err.message; }
+}
+$("#findBtn").onclick = () => startFind(false);
+
+async function cutOne(t) {
+  try {
+    const d = await api("/api/cut_one", { method: "POST", body: { session_id: currentSession, t, settings: vodSettings() } });
+    watchJob = d.job_id; toast(`Clip at ${hms(t)} added to the queue.`); pollJobs();
+  } catch (err) { toast(err.message, true); }
+}
+$("#cutTopBtn").onclick = async () => {
+  try {
+    const d = await api("/api/cut_top", { method: "POST", body: { session_id: currentSession, settings: vodSettings() } });
+    watchJob = d.job_id; toast("Cut top N added to the queue."); pollJobs();
+  } catch (err) { toast(err.message, true); }
+};
+
+function renderVodJob() {
+  const box = $("#vodJob"), j = lastJobs.find((x) => x.id === watchJob);
+  if (!j) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  box.className = `card jobbox ${j.status}`;
+  const words = { queued: "Waiting in the queue...", running: "Working...", done: "Done", failed: "Something went wrong", cancelled: "Cancelled", needs_ok: "Please check" };
+  box.innerHTML = `<div class="row between"><h2>${esc(j.title)}</h2><span class="badge">${esc(words[j.status] || j.status)}</span></div>
+    ${j.status === "running" ? `<div class="bar"><span></span></div><p class="small">${esc(j.progress || "")}</p>` : ""}
+    ${j.message ? `<p class="${j.status === "failed" ? "err" : ""}">${esc(j.message)}</p>` : ""}
+    <div class="row end">
+      ${j.status === "needs_ok" ? '<button class="btn primary" id="contBtn">Continue anyway</button>' : ""}
+      ${j.status === "done" && j.result && j.result.clips ? '<button class="btn" id="toLib">Open Clip Library</button>' : ""}
+      ${["queued", "running"].includes(j.status) ? `<button class="btn ghost" id="jobCancel">Cancel</button>` : ""}
+    </div>
+    ${j.log ? `<details><summary>Technical details</summary><pre>${esc(j.log)}</pre></details>` : ""}`;
+  const c = $("#contBtn"); if (c) c.onclick = () => startFind(true);
+  const l = $("#toLib"); if (l) l.onclick = () => go("library");
+  const x = $("#jobCancel"); if (x) x.onclick = () => cancelJob(j.id);
+}
+
+// ---------- clip old content ----------
+let oldPaused = false;
+function oldTicked() { return $$("#oldList input:checked").map((x) => x.value); }
+async function loadOld(full) {
+  const d = await api("/api/old").catch(() => null);
+  if (!d) return;
+  if (full || !$("#oldList").children.length) {
+    $("#oldList").innerHTML = d.streamers.length ? d.streamers.map((s) => `<label class="check small" title="${s.permission ? "" : "Permission not confirmed: tick it on the Streamers page first"}">
+      <input type="checkbox" value="${esc(s.username)}" ${s.ticked ? "checked" : ""} ${s.permission ? "" : "disabled"}> ${esc(s.display)}
+      <span class="muted">${s.platform === "youtube" ? "YouTube" : "Twitch"}${s.permission ? "" : ", no permission"}</span></label>`).join("")
+      : '<p class="muted">No streamers yet. Press "+ Add streamer".</p>';
+  }
+  oldPaused = d.paused;
+  $("#oldPause").textContent = d.paused ? "Resume" : "Pause";
+  const c = d.counts || {};
+  $("#oldProgress").textContent = d.total ? `${d.done} of ${d.total} done · ${d.made} clip(s) made · ${c.not_made || 0} not made · ${c.skipped || 0} skipped · ${c.failed || 0} failed${d.paused ? " · PAUSED" : ""}` : "Nothing started yet.";
+  $("#oldMsg").textContent = d.message || "";
+  $("#oldNotes").innerHTML = (d.notes || []).map((n) => `<div>${esc(n)}</div>`).join("");
+  const word = { queued: "waiting", running: "working", made: "made", not_made: "not made", skipped: "skipped", failed: "failed", cancelled: "cancelled" };
+  $("#oldItems").innerHTML = d.items.length ? `<ul>${d.items.map((i) => `<li><b>${esc(word[i.status] || i.status)}</b> ${esc(i.title)}${i.score != null ? ` · score ${Math.round(i.score)}` : ""}${i.reason ? ` <span class="muted">(${esc(i.reason)})</span>` : ""}</li>`).join("")}</ul><p class="muted">Last 60 items shown.</p>` : '<p class="muted">None.</p>';
+  $("#oldNmSum").textContent = `Not made (score under ${d.min_score}): ${d.not_made.length}`;
+  $("#oldNm").innerHTML = d.not_made.length ? `<ul>${d.not_made.map((i) => `<li><b>${i.score != null ? Math.round(i.score) : "N/A"}</b> ${esc(i.title)} <span class="muted">${esc(i.reason || "")}</span></li>`).join("")}</ul>` : '<p class="muted">Nothing yet.</p>';
+}
+document.addEventListener("change", (ev) => {
+  if (!ev.target.closest("#oldList")) return;
+  api("/api/old/select", { method: "POST", body: { selected: oldTicked() } }).catch((e) => toast(e.message, true));
+});
+$("#oldAll").onclick = () => { $$("#oldList input:not(:disabled)").forEach((x) => (x.checked = true)); api("/api/old/select", { method: "POST", body: { selected: oldTicked() } }); };
+$("#oldNone").onclick = () => { $$("#oldList input").forEach((x) => (x.checked = false)); api("/api/old/select", { method: "POST", body: { selected: [] } }); };
+$("#oldAdd").onclick = () => { go("streamers"); setTimeout(() => $("#addStreamer").click(), 300); };
+$("#oldStart").onclick = async () => {
+  try {
+    const d = await api("/api/old/start", { method: "POST", body: { selected: oldTicked(), links: $("#oldLinks").value, recordings: $("#oldRec").checked, vods: $("#oldVods").checked } });
+    toast(d.notes[0] || "Started."); $("#oldLinks").value = ""; loadOld(false); pollJobs();
+  } catch (e) { toast(e.message, true); }
+};
+$("#oldPause").onclick = async () => {
+  await api("/api/old/pause", { method: "POST", body: { paused: !oldPaused } }).catch((e) => toast(e.message, true));
+  toast(oldPaused ? "Resumed." : "Paused: the clip being made now finishes, then it waits."); loadOld(false);
+};
+
+// ---------- queue polling ----------
+async function pollJobs() {
+  clearTimeout(timers.jobs);
+  if (!CSRF) return;
+  try {
+    const d = await api("/api/jobs");
+    const before = lastJobs.find((x) => x.id === watchJob);
+    lastJobs = d.jobs;
+    const run = d.jobs.find((x) => x.id === d.current);
+    $("#qdot").className = "qdot" + (run ? " run" : "");
+    const L = d.lanes || {};
+    const lanes = (L.heavy_running || L.heavy_waiting || L.light_running || L.light_waiting)
+      ? ` · Heavy: ${L.heavy_running || 0} running, ${L.heavy_waiting || 0} waiting · Light: ${L.light_running || 0} running, ${L.light_waiting || 0} waiting` : "";
+    $("#qtext").textContent = (run ? `Running: ${run.title} - ${run.progress || "starting"}` : d.waiting ? "Queue" : "Queue: idle (one heavy job at a time)") + lanes;
+    $("#qcancel").classList.toggle("hidden", !run);
+    $("#qcancel").onclick = run ? () => cancelJob(run.id) : null;
+    const now = d.jobs.find((x) => x.id === watchJob);
+    if (page === "vod") renderVodJob();
+    if (before && now && before.status !== now.status && now.status === "done") {
+      if (now.result.session_id) { currentSession = now.result.session_id; if (page === "vod") loadVodPage(); }
+      toast(now.message);
+    }
+    timers.jobs = setTimeout(pollJobs, run || d.waiting ? 1500 : 5000);
+  } catch { timers.jobs = setTimeout(pollJobs, 5000); }
+}
+async function cancelJob(id) {
+  if (!(await confirmBox("Cancel this job? A half-made clip will be removed."))) return;
+  await api(`/api/jobs/${id}/cancel`, { method: "POST" }).then(() => toast("Cancelled.")).catch((e) => toast(e.message, true));
+  pollJobs();
+}
+
+// ---------- library ----------
+let libClips = [], libChannels = [];
+async function loadLibrary() {
+  const d = await api("/api/clips").catch((e) => toast(e.message, true));
+  if (!d) return;
+  libClips = d.clips; libChannels = d.channels || [];
+  const sel = $("#libChannel"), keep = sel.value;
+  sel.innerHTML = '<option value="all">All channels</option>' + libChannels.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") + '<option value="unsorted">Unsorted</option>';
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "all";
+  renderLibrary();
+}
+function renderLibrary() {
+  const only = $("#libOnlyReview").checked, chf = $("#libChannel").value, onlyAp = $("#libOnlyApproved").checked;
+  const list = libClips.filter((c) => !c.merged_into && (!only || (c.review !== "reviewed" && c.review !== "rejected")) &&
+    (!onlyAp || c.approved_post) &&
+    (chf === "all" || (chf === "unsorted" ? !c.channel : String(c.channel) === chf)));
+  if ($("#libSort").value === "score") {           // best post-worthy score first; not scored yet at the end
+    list.sort((a, b) => (b.pw_score ?? -1) - (a.pw_score ?? -1) || b.id - a.id);
+  }
+  $("#libGrid").innerHTML = list.length ? list.map(clipCard).join("")
+    : `<p class="muted">${libClips.length ? (onlyAp ? "No clips are ticked “Approved to post” yet." : "No clips need review.") : "No clips yet. Make one on the Clip a VOD page or with Live mode."}</p>`;
+  $$(".clip .play").forEach((b) => (b.onclick = () => {
+    const ph = b.closest(".ph"), v = document.createElement("video");     // pressing the thumbnail plays the clip
+    v.controls = true; v.autoplay = true; v.preload = "metadata"; v.src = `/media/${ph.dataset.id}`; ph.replaceChildren(v);
+  }));
+  $$(".clip .showorig").forEach((t) => (t.onchange = () => {
+    const ph = t.closest(".clip").querySelector(".ph");
+    ph.dataset.id = t.checked ? ph.dataset.orig : ph.dataset.cap;
+    const v = ph.querySelector("video");
+    if (v) { v.src = `/media/${ph.dataset.id}`; v.play().catch(() => {}); }
+    const lab = t.closest(".clip").querySelector(".showing");
+    if (lab) lab.textContent = t.checked ? "Showing: original (no captions)" : "Showing: captioned version";
+  }));
+  $$(".clip .reveal").forEach((b) => (b.onclick = () => api(`/api/clips/${b.closest(".clip").querySelector(".ph").dataset.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
+  $$(".clip .del").forEach((b) => (b.onclick = async () => {
+    const card = b.closest(".clip"), ph = card.querySelector(".ph"), id = ph.dataset.id;
+    const which = ph.dataset.cap ? (id === ph.dataset.cap ? "the CAPTIONED copy shown here" : "the ORIGINAL (no captions) shown here") : "this clip";
+    if (!(await confirmBox(`Delete ${which} and its info file from your disk?${ph.dataset.cap ? " The other version stays." : ""} This cannot be undone.`))) return;
+    const v = card.querySelector("video");
+    if (v) { v.pause(); v.removeAttribute("src"); v.load(); await new Promise((r) => setTimeout(r, 400)); }
+    try { await api(`/api/clips/${id}`, { method: "DELETE" }); toast("Deleted."); loadLibrary(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  pollCardThumbs();
+  $$(".clip .metaform").forEach((f) => f.addEventListener("submit", saveMeta));
+}
+// Card thumbnails are made in the background (one at a time, when RAM is free); swap them in when ready.
+function pollCardThumbs() {
+  clearTimeout(timers.thumbs);
+  const ids = $$("#libGrid .thumbbtn.pending").map((b) => b.dataset.tid);
+  if (!ids.length || page !== "library") return;
+  timers.thumbs = setTimeout(async () => {
+    const d = await api(`/api/cardthumbs?ids=${ids.join(",")}`).catch(() => null);
+    if (d && page === "library") {
+      for (const [id, v] of Object.entries(d.ready || {})) {
+        const b = $(`#libGrid .thumbbtn.pending[data-tid="${id}"]`);
+        if (b) { b.classList.remove("pending"); b.innerHTML = cardImg(id, v); }
+      }
+    }
+    pollCardThumbs();
+  }, 8000);
+}
+function cardImg(id, v) {
+  return `<img src="/cardthumb/${id}?v=${v}" loading="lazy" decoding="async" width="216" height="384" alt="clip thumbnail"><span class="playicon">&#9654;</span>`;
+}
+$("#libOnlyReview").onchange = renderLibrary;
+$("#libOnlyApproved").onchange = renderLibrary;
+$("#libSort").onchange = renderLibrary;
+$("#rescoreBtn").onclick = async () => {
+  try { await api("/api/clips/rescore", { method: "POST" }); toast("Re-scoring all clips (one at a time). The Library re-sorts when you press Refresh."); pollJobs(); }
+  catch (err) { toast(err.message, true); }
+};
+const PW_LAYOUTS = { reaction: "Reaction", spectacle: "Spectacle", cinematic: "Cinematic", blur: "Blurred", centretop: "Centre-top", viral: "Viral", split: "Split 40/60" };
+function pwBox(c) {
+  const p = c.pw;
+  const lp = c.layout_pick, sug = p && p.layout_pick;
+  const sel = `<div class="row tight"><select class="laypick small"><option value="auto">Auto (best for this clip)</option>${Object.entries(PW_LAYOUTS).map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select>
+    <button class="btn small laygo" type="button" title="Makes a NEW copy in this layout (captions follow). The old copies are kept, never overwritten.">Change layout</button></div>`;
+  const layLine = `<p class="small">Layout: <b>${esc(PW_LAYOUTS[lp ? lp.layout : ""] || LAYOUT_NAMES[c.layout] || c.layout)}</b>${lp ? ` <span class="muted">(${esc(lp.by || "")}: ${esc(lp.why || "")})</span>` : ' <span class="muted">(made before per-clip layouts)</span>'}
+    ${sug && (!lp || sug.layout !== lp.layout) ? `<br><span class="muted">Best for this clip now: <b>${esc(PW_LAYOUTS[sug.layout] || sug.layout)}</b> (${esc(sug.why)})</span>` : ""}
+    ${c.layout_keeps ? `<br><span class="muted">Kept clear: ${esc(c.layout_keeps)}</span>` : ""}</p>`;
+  if (!p) return `<div class="pwbox">${c.pw_score != null
+    ? `<span class="pw ${c.pw_score < 70 ? "weak" : c.pw_score >= 85 ? "strong" : "good"}">${Math.round(c.pw_score)}</span> <span class="small muted">score of this moment (details on its original's card)</span>`
+    : '<span class="tag">Not scored yet</span>'}${layLine}${sel}</div>`;
+  const cls = p.rejected || p.weak ? "pw weak" : p.score >= 85 ? "pw strong" : "pw good";
+  const sigs = Object.entries(p.signals || {}).map(([k, s]) => `<li class="${s.on ? "ok-text" : "muted"}">${s.on ? "&#10003;" : "&middot;"} ${esc(k)}: ${esc(s.why)}</li>`).join("");
+  const bl = p.best_line;
+  return `<div class="pwbox"><span class="${cls}">${p.score}</span> <b class="${p.weak ? "warn-text" : "ok-text"}">${esc(p.label)}</b>
+    <details class="small"><summary>Why (${p.signals_on} of 6 signals)</summary><ul class="pwsig">${sigs}</ul>
+      <p>${(p.reasons || []).map(esc).join("<br>")}</p>
+      ${bl ? `<p>Best line: <b>${esc(bl.text)}</b> <span class="muted">said at ${bl.at} s: "${esc(bl.sentence)}" (${esc(bl.why)})</span></p>` : '<p class="muted">No strong line in the transcript (neutral hook).</p>'}
+      ${p.comment_prompt ? `<p>Comment prompt: ${esc(p.comment_prompt)}</p>` : ""}
+      <p class="muted">Scored ${esc(p.at || "")}</p></details>${layLine}${sel}</div>`;
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .laygo");
+  if (!b) return;
+  const card = b.closest(".clip"), lay = card.querySelector(".laypick").value;
+  b.disabled = true;
+  try {
+    await api(`/api/clips/${card.dataset.id}/layout`, { method: "POST", body: { layout: lay } });
+    toast("New layout version added to the queue. The old copy is kept; the new one shows in the Library when done."); pollJobs();
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false;
+});
+$("#libChannel").onchange = renderLibrary;
+$("#refreshLib").onclick = loadLibrary;
+const VARIANT = { captions: "CAPTIONS", hook: "HOOK VERSION", remake: "CHANNEL LOOK", recut: "RE-CUT", layout: "NEW LAYOUT" };
+// ---------- post pack ----------
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast("Copied."); }
+  catch { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); toast("Copied."); }
+}
+function packHtml(d) {
+  const t = d.texts, pk = d.pack, id = d.clip_id;
+  const th = pk && pk.thumbs && pk.thumbs.length ? `<div class="row tight thumbs">${pk.thumbs.map((x, i) =>
+      `<figure class="thumb ${i === pk.chosen ? "chosen" : ""}" title="${esc(x.why)}"><img src="/thumb/${id}/${i}?v=${encodeURIComponent(pk.made_at || "")}" alt="thumbnail ${i + 1}" loading="lazy">
+        <figcaption><button class="btn small ppPick" data-n="${i}" type="button">${i === pk.chosen ? "Chosen" : "Use this"}</button></figcaption></figure>`).join("")}</div>
+      <p class="muted">Picked automatically: not blank/black, sharp, good brightness, face or action, after the hook text. Hover for the numbers.</p>`
+    : `<p class="muted">${d.job ? "Post pack is being made..." : "No thumbnails yet."}</p>`;
+  const row = (label, key, text) => `<div class="pprow"><b>${label}</b> <button class="btn small ppCopy" data-k="${key}" type="button">Copy</button><pre>${esc(text)}</pre></div>`;
+  return `${th}
+    ${row("Title", "title", t.title)}
+    ${row("YouTube Shorts description", "yt_description", t.yt_description)}
+    ${row("Instagram Reels caption", "ig_caption", t.ig_caption)}
+    ${row("Hashtags", "hashtags", t.hashtags)}
+    ${row("Comment prompt (pin as first comment)", "comment_prompt", t.comment_prompt || "")}
+    ${t.save_line ? row("Save line (Secrets)", "save_line", t.save_line) : ""}
+    <div class="row tight"><button class="btn small ppCopy" data-k="all" type="button">Copy all</button>
+      ${pk && pk.thumbs && pk.thumbs.length ? `<a class="btn small" href="/thumb/${id}/${pk.chosen || 0}?dl=1">Download thumbnail</a>` : ""}
+      <a class="btn small" href="/download/${d.best_id}" download>Download clip</a>
+      <button class="btn small ppMake" type="button">${pk ? "Make thumbnails again" : "Make post pack"}</button></div>
+    <p class="muted">File to post: ${esc(d.best_name)}. A text file "_postpack.txt" is written next to it.</p>`;
+}
+const packCache = {};
+async function loadPack(box) {
+  const id = box.dataset.id;
+  try {
+    const d = await api(`/api/clips/${id}/postpack`);
+    packCache[id] = d;
+    box.querySelector(".ppin").classList.remove("muted");
+    box.querySelector(".ppin").innerHTML = packHtml(d);
+  } catch (err) { box.querySelector(".ppin").textContent = err.message; }
+}
+document.addEventListener("toggle", (ev) => { const b = ev.target; if (b.classList && b.classList.contains("ppbox") && b.open) loadPack(b); }, true);
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".ppCopy, .ppPick, .ppMake");
+  if (!b) return;
+  const box = b.closest(".ppbox, #rvBox"), id = box.dataset.id, d = packCache[id];
+  try {
+    if (b.classList.contains("ppCopy")) {
+      const t = d.texts;
+      const all = `TITLE:\n${t.title}\n\nYOUTUBE SHORTS:\n${t.yt_description}\n\nINSTAGRAM REELS:\n${t.ig_caption}`;
+      copyText(b.dataset.k === "all" ? all : t[b.dataset.k]);
+    } else if (b.classList.contains("ppPick")) {
+      await api(`/api/clips/${id}/thumb`, { method: "POST", body: { n: Number(b.dataset.n) } });
+      if (box.id === "rvBox") showReview(); else loadPack(box);
+    } else {
+      await api(`/api/clips/${id}/postpack`, { method: "POST" }); toast("Post pack added to the queue."); pollJobs();
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- fast review ----------
+const rv = { ids: [], i: 0 };
+async function loadReview() {
+  const d = await api("/api/review/queue").catch((e) => toast(e.message, true));
+  if (!d) return;
+  rv.ids = d.ids; rv.i = Math.min(rv.i, Math.max(0, rv.ids.length - 1));
+  const c = await api("/api/clips").catch(() => null);
+  if (c) { libClips = c.clips; libChannels = c.channels || []; }
+  showReview();
+}
+async function showReview() {
+  const box = $("#rvBox");
+  $("#rvCount").textContent = rv.ids.length ? `${rv.i + 1} of ${rv.ids.length} need review` : "";
+  if (!rv.ids.length) { box.innerHTML = '<p class="muted">Nothing needs review. New clips appear here automatically.</p>'; return; }
+  const id = rv.ids[rv.i];
+  box.dataset.id = id;
+  const d = await api(`/api/clips/${id}/postpack`).catch((e) => { box.textContent = e.message; });
+  if (!d) return;
+  packCache[id] = d;
+  let c = libClips.find((x) => x.id === id) || {};
+  if (c.merged_into) c = libClips.find((x) => x.id === c.merged_into) || c;   // the moment's one card (best copy)
+  box.innerHTML = `<div class="rvgrid"><video controls preload="metadata" src="/media/${d.best_id}"></video>
+    <div><h2>${esc(c.display || c.streamer || "")}${c.game ? " · " + esc(c.game) : ""}</h2>
+      <label>Title <input id="rvTitle" maxlength="100" value="${esc(c.title || d.texts.title)}"></label>
+      <div class="row tight"><button id="rvSaveT" class="btn small" type="button">Save title</button>
+      <label class="inline small">Channel <select id="rvCh"><option value="unsorted">Unsorted</option>${libChannels.map((x) => `<option value="${x.id}" ${c.channel === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>
+      <label>Hook <input id="rvHook" maxlength="40" value="${esc(c.hook_now || "")}" placeholder="3-6 words"></label>
+      <div class="row tight"><button id="rvHookGo" class="btn small" type="button" title="Makes a new hook version (old one kept)">Make hook version</button></div>
+      ${apprBox(c)}
+      ${otherVersions(c)}
+      <p class="small">${esc((c.smart_length || {}).reason || "")}</p>
+      <div class="row tight rvbtns"><button id="rvA" class="btn primary" type="button">Approve (A)</button><button id="rvR" class="btn danger" type="button">Reject (R)</button>
+        <button id="rvP" class="btn" type="button">&larr; Previous</button><button id="rvN" class="btn" type="button">Next &rarr;</button></div>
+    </div></div>
+    <details class="small" open><summary>Post pack</summary>${packHtml(d)}</details>`;
+  $("#rvA").onclick = () => rvAct("approve"); $("#rvR").onclick = () => rvAct("reject");
+  $("#rvN").onclick = () => rvMove(1); $("#rvP").onclick = () => rvMove(-1);
+  const refresh = async () => { const cc = await api("/api/clips"); libClips = cc.clips; showReview(); };
+  $("#rvSaveT").onclick = async () => { try { await api(`/api/clips/${id}/meta`, { method: "PUT", body: { title: $("#rvTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); toast("Title saved."); refresh(); } catch (e) { toast(e.message, true); } };
+  $("#rvCh").onchange = async () => { try { await api(`/api/clips/${id}/channel`, { method: "POST", body: { channel: $("#rvCh").value } }); toast("Channel saved (set by me)."); refresh(); } catch (e) { toast(e.message, true); } };
+  $("#rvHookGo").onclick = async () => { try { await api(`/api/clips/${id}/hook`, { method: "POST", body: { text: $("#rvHook").value, edited: true } }); toast("Hook version added to the queue."); pollJobs(); } catch (e) { toast(e.message, true); } };
+}
+function rvMove(k) { if (!rv.ids.length) return; rv.i = (rv.i + k + rv.ids.length) % rv.ids.length; showReview(); }
+async function rvAct(a) {
+  const id = rv.ids[rv.i];
+  if (id == null) return;
+  try {
+    const d = await api(`/api/review/${id}`, { method: "POST", body: { action: a } });
+    toast(a === "approve" ? `Approved. Copied ${d.files.length} file(s) to ${d.folder}` : "Rejected (files kept; it no longer shows here).");
+    rv.ids.splice(rv.i, 1); if (rv.i >= rv.ids.length) rv.i = Math.max(0, rv.ids.length - 1); showReview();
+  } catch (err) { toast(err.message, true); }
+}
+$("#rvReload").onclick = loadReview;
+document.addEventListener("keydown", (ev) => {
+  if (page !== "review" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { if (ev.key === "Escape") document.activeElement.blur(); return; }
+  const k = ev.key.toLowerCase();
+  if (k === "a") rvAct("approve"); else if (k === "r") rvAct("reject");
+  else if (k === "n" || ev.key === "ArrowRight") rvMove(1); else if (k === "p" || ev.key === "ArrowLeft") rvMove(-1);
+  else if (k === "e") { ev.preventDefault(); $("#rvTitle")?.focus(); } else if (k === "h") { ev.preventDefault(); $("#rvHook")?.focus(); }
+});
+function lenBox(c) {
+  const sl = c.smart_length;
+  const head = sl ? (sl.mode === "fixed" ? "Fixed length" : sl.mode === "re-cut by you" ? "Re-cut by you" : "Smart length")
+    : "Length";
+  const len = c.start != null && c.end != null ? `${(c.end - c.start).toFixed(1)} s of source` : "";
+  return `<details class="small lenbox"><summary>${esc(head)}: ${c.duration != null ? c.duration.toFixed(1) + " s" : "N/A"}${len ? " (" + esc(len) + ")" : ""} (why)</summary>
+    ${sl ? `<p>${esc(sl.reason || "")}</p>${sl.speech ? `<p class="muted">${esc(sl.speech)}</p>` : ""}${sl.trimmed_to_max ? '<p class="warn-text">Trimmed to the maximum length.</p>' : ""}` : '<p class="muted">Made before smart length existed.</p>'}
+    ${c.variant !== "captions" ? `<div class="row tight recut"><label class="inline">Start <input class="rcA" type="number" step="0.5" value="0" style="width:5em"> s</label>
+      <label class="inline">End <input class="rcB" type="number" step="0.5" value="${c.start != null && c.end != null ? (c.end - c.start).toFixed(1) : 30}" style="width:5em"> s</label>
+      <button class="btn small rcGo" type="button" title="Makes a NEW version with your start/end (seconds from this clip's current start; negative = earlier). The old one is kept.">Re-cut</button></div>
+      <p class="muted">Seconds from this clip's current start (negative = earlier). New version, the old one is kept.</p>` : ""}
+  </details>`;
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .rcGo");
+  if (!b) return;
+  const card = b.closest(".clip"), id = card.dataset.id;
+  try {
+    const r = await api(`/api/clips/${id}/recut`);
+    const a = r.start + Number(card.querySelector(".rcA").value), e2 = r.start + Number(card.querySelector(".rcB").value);
+    await api(`/api/clips/${id}/recut`, { method: "POST", body: { start: a, end: e2 } });
+    toast(`Re-cut (${(e2 - a).toFixed(1)} s) added to the queue. The new version shows in the Library when done.`); pollJobs();
+  } catch (err) { toast(err.message, true); }
+});
+function channelBox(c) {
+  const h = c.channel_hint || {};
+  const sug = h.channel ? (libChannels.find((x) => x.id === h.channel) || {}).name : null;
+  const src = c.channel_src === "manual" ? "set by me" : c.channel_src === "suggested" ? "set automatically (clearly ahead); change it if you like"
+    : c.channel_src === "top score" ? `suggested: top score ${h.top_score ?? ""} but not clearly ahead; please check` : c.channel_src === "streamer default" ? "streamer default (no clear winner)" : "";
+  const sc = h.scores ? Object.entries(h.scores).map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+  return `<div class="chbox"><label class="inline small">Channel <select class="chpick">
+      <option value="unsorted" ${!c.channel ? "selected" : ""}>Unsorted</option>
+      ${libChannels.map((x) => `<option value="${x.id}" ${c.channel === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+    ${src ? `<span class="muted small">${esc(src)}</span>` : ""}
+    ${sc ? `<p class="small"><b>Scores:</b> ${esc(sc)} <span class="muted">(needs 50 and 15 ahead)</span></p>` : ""}
+    <details class="small"><summary class="${c.channel ? "" : "warn-text"}">${h.reason ? `Suggestion: <b>${esc(sug || "Unsorted")}</b> (why)` : "No suggestion yet (it is made after the clip is cut)."}</summary>${h.reason ? `<p>${esc(h.reason)}</p>` : ""}</details>
+    <div class="row tight"><button class="btn small chsug" type="button" title="Run the rules again with the latest transcript">Check suggestion again</button>
+    ${c.channel && c.variant !== "captions" ? '<button class="btn small chremake" type="button" title="New copy with this channel\'s hook and layout; captions in its style follow. Old copies are kept.">Remake in channel look</button>' : ""}
+    ${c.variant !== "captions" && c.look !== "viral" ? '<button class="btn small viralgo" type="button" title="New copy: facecam on top, gameplay fills the rest, big headline, bold captions, plus a copy under 9 MB. The old copies are kept.">Re-render in Viral style</button>' : ""}
+    ${c.look === "viral" ? '<span class="muted small">Viral style</span>' : ""}</div></div>`;
+}
+// ---------- Approved to post (tick box, saved in the database; rewrites Approved to post\queue.csv) ----------
+function apprBox(c) {
+  if (!c || c.id == null) return "";
+  const posted = c.posted_text ? `<span class="tag done" title="From Approved to post\posted_log.csv">Posted to ${esc(c.posted_text)}</span>` : "";
+  return `<div class="row tight apprline"><label class="check small"><input type="checkbox" class="apprPost" data-id="${c.id}" ${c.approved_post ? "checked" : ""}> <b>Approved to post</b></label>${posted}</div>`;
+}
+document.addEventListener("change", async (ev) => {
+  const t = ev.target.closest(".apprPost");
+  if (!t) return;
+  const id = Number(t.dataset.id), c = libClips.find((x) => x.id === id) || {};
+  if (t.checked && c.posted_text && !(await confirmBox(`This clip is already logged as posted to ${c.posted_text}. Tick it anyway?`))) { t.checked = false; return; }
+  t.disabled = true;
+  try {
+    const d = await api(`/api/clips/${id}/approved`, { method: "POST", body: { on: t.checked } });
+    c.approved_post = t.checked ? 1 : 0;
+    toast(d.warning ? d.warning : `${t.checked ? "Approved to post" : "Removed"}. queue.csv now has ${d.rows} clip(s).`, !!d.warning);
+    if (page === "library" && $("#libOnlyApproved").checked) renderLibrary();
+  } catch (err) { t.checked = !t.checked; toast(err.message, true); }
+  t.disabled = false;
+});
+// One card per moment: every other copy of the moment stays on disk and is listed here (collapsed).
+function otherVersions(c) {
+  const o = c.other_versions || [];
+  if (!o.length) return "";
+  const label = (v) => v.variant === "upload" ? `upload copy (under 9 MB) of #${v.of}`
+    : v.variant === "captions" ? "captioned copy" : v.variant === "remake" && v.look === "viral" ? "viral style"
+    : v.variant ? (VARIANT[v.variant] || v.variant).toLowerCase() : "original (raw)";
+  return `<details class="small others"><summary>Other versions (${o.length}, kept on disk)</summary><ul class="small">${o.map((v) =>
+    `<li>${v.id != null ? `#${v.id} · ` : ""}${esc(label(v))}: ${esc(v.name)}${v.exists ? "" : ' <span class="err">(file missing)</span>'}
+      ${v.id != null && v.exists ? ` <a href="/media/${v.id}" target="_blank" rel="noopener">play</a> · <a href="/download/${v.id}" download>download</a>` : ""}</li>`).join("")}</ul></details>`;
+}
+function clipCard(c) {
+  const e = c.event || {};
+  const capInfo = c.cap ? c.cap.captions : c.captions;
+  const capState = capInfo ? `Captions: ${capInfo.words} words, confidence ${capInfo.avg_word_confidence ?? "N/A"}`
+    : c.caption_job ? `Captions ${c.caption_job === "running" ? "being made now" : "waiting in the queue"}` : "";
+  const hasCap = !!c.cap || c.variant === "captions";
+  const capBadge = hasCap ? '<span class="tag done capbadge">Captions &#10003;</span>'
+    : c.caption_job ? '<span class="tag review capbadge">Captioning&hellip;</span>' : '<span class="tag capbadge">Original</span>';
+  const showId = c.cap ? c.cap.id : c.id, playable = c.exists || !!c.cap;
+  const thumb = !playable ? '<span class="err small">File missing</span>'
+    : c.thumb ? `<button class="play thumbbtn" type="button" title="Play">${cardImg(c.thumb_id ?? c.id, c.thumb)}</button>`
+    : `<button class="play thumbbtn pending" type="button" data-tid="${c.thumb_id ?? c.id}" title="Play"><span class="small muted">Making thumbnail&hellip;</span><span class="playicon">&#9654;</span></button>`;
+  const tr = c.transcript ? `<details class="tr"><summary>Captions text (${c.transcript.split(/\s+/).length} words, automatic)</summary><p>${esc(c.transcript)}</p></details>`
+    : `<p class="muted small">No captions text yet${c.caption_job ? " (captions are being made)" : ""}.</p>`;
+  const when = c.kind === "live" ? esc((c.event_time || "").replace("T", " ")) : `VOD ${esc(c.vod)} at ${hms(c.moment)}`;
+  return `<div class="card clip" data-id="${c.id}">
+    <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}</div>
+    <div class="row tight capline">${capBadge}${c.cap ? `<span class="small muted showing">Showing: captioned version</span>` : ""}</div>
+    ${c.cap && c.exists ? '<label class="check small"><input type="checkbox" class="showorig"> Show original (no captions)</label>' : ""}
+    ${apprBox(c)}
+    ${pwBox(c)}
+    ${channelBox(c)}
+    ${hookBox(c)}
+    ${lenBox(c)}
+    <details class="small ppbox" data-id="${c.id}"><summary>Post pack (thumbnail, title, captions, hashtags)</summary><div class="ppin muted">Loading...</div></details>
+    <form class="metaform">
+      <input name="title" class="ctitle" maxlength="100" value="${esc(c.title || "")}" placeholder="Title" title="Edit and press Save. The file is renamed to match.">
+      <details class="dmeta"><summary>Description and hashtags</summary>
+        <textarea name="description" maxlength="2200" rows="5">${esc(c.description || "")}</textarea>
+        <input name="hashtags" value="${esc(c.hashtags || "")}" placeholder="#streamer #game">
+        <p class="muted small">${c.title_src === "auto" ? "Made automatically from the transcript and chat (local rules, no AI)." : c.title_src === "pasted" ? "From a pasted publishing sheet." : "Edited by you."}
+          Saving applies to all copies of this moment.</p>
+      </details>
+      <div class="row end tight"><span class="msg small"></span><button class="btn small primary">Save</button></div>
+    </form>
+    <div class="meta">
+      <span class="tag ${c.kind === "live" ? "live" : ""}">${c.kind === "live" ? "LIVE" : "VOD"}</span>${c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>'}${VARIANT[c.variant] && c.variant !== "captions" ? `<span class="tag">${c.variant === "remake" && c.look === "viral" ? "VIRAL STYLE" : VARIANT[c.variant]}</span>` : ""}<br>
+      <b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""} · ${when}<br>
+      ${c.source_link ? `<a href="${esc(c.source_link)}" target="_blank" rel="noopener noreferrer" class="small">${esc(c.source_link)}</a><br>` : ""}
+      ${c.kind === "live" ? `<span class="small">Chat ${e.messages_10s ?? "N/A"} msgs/10 s (${e.x_normal ?? "N/A"}x normal)</span><br>` : ""}
+      ${tr}
+      ${c.width && c.height ? `${c.width}x${c.height}` : "size N/A"} · ${c.duration != null ? c.duration.toFixed(1) + " s" : "N/A"} · ${gb(c.size)}
+      ${c.hook ? `<br>Hook: ${esc(c.hook)}` : ""}<br>Layout: ${esc(LAYOUT_NAMES[c.layout] || c.layout)}
+      ${c.note ? `<br><span class="err small">${esc(c.note)}</span>` : c.layout_note ? `<br><span class="warn-text small">${esc(c.layout_note)}</span>` : ""}
+      ${capState ? "<br>" + capState : ""}
+      <br><span class="small">#${c.id} · ${esc(c.folder)}/${esc(c.name)}</span>
+      ${c.cap ? `<br><span class="small">#${c.cap.id} · ${esc(c.cap.name)} (captioned copy)</span>` : ""}
+      ${c.original_file_name && c.original_file_name !== c.name ? `<br><span class="small muted">Original name: ${esc(c.original_file_name)}</span>` : ""}
+    </div>
+    ${otherVersions(c)}
+    <div class="actions">
+      ${c.cap ? `<a class="btn small" href="/download/${c.cap.id}" download>Download (captions)</a>` : ""}
+      ${c.exists ? `<a class="btn small" href="/download/${c.id}" download>${c.cap ? "Download original" : "Download"}</a>` : ""}
+      ${playable ? '<button class="btn small reveal">Show in folder</button>' : ""}
+      ${c.exists && c.variant !== "captions" && !c.has_captioned_copy && !c.caption_job ? '<button class="btn small capbtn" title="Backup button: captions are added automatically. Makes a new copy; this clip is kept.">Add captions</button>' : ""}
+      <button class="btn small rev">${c.review === "reviewed" ? "Mark needs review" : "Approve"}</button>
+      <button class="btn small danger del">Delete</button>
+    </div>
+    ${c.kind === "live" && c.hook_options && c.hook_options.length > 1 && !(c.hook_options_v2 || []).length ? `<div class="hooksel"><select class="hookpick">${c.hook_options.map((h, i) =>
+      `<option value="${i}" title="${esc(h.why)}" ${h.text === c.hook ? "disabled" : ""}>${esc(h.text)}${h.text === c.hook ? " (used)" : ""}</option>`).join("")}</select>
+      <button class="btn small rehook" title="Makes a new copy with this hook. The original is kept.">Make version</button></div>` : ""}
+  </div>`;
+}
+async function saveMeta(e) {
+  e.preventDefault();
+  const f = e.target, id = f.closest(".clip").dataset.id, m = f.querySelector(".msg");
+  try {
+    const d = await api(`/api/clips/${id}/meta`, { method: "PUT", body: { title: f.title.value, description: f.description.value, hashtags: f.hashtags.value } });
+    toast("Saved." + (d.warnings && d.warnings.length ? " " + d.warnings.join(" ") : "") + (d.notes && d.notes.length ? " " + d.notes.join(" ") : ""));
+    loadLibrary();
+  } catch (err) { m.className = "err small"; m.textContent = err.message; }
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .rev, .clip .rehook");
+  if (!b) return;
+  const id = b.closest(".clip").dataset.id;
+  try {
+    if (b.classList.contains("rev")) {
+      const card = libClips.find((x) => String(x.id) === String(id)) || {};
+      const ids = card.family_ids && card.family_ids.length ? card.family_ids : [id];   // every copy of the moment
+      for (const x of ids) await api(`/api/clips/${x}/review`, { method: "POST", body: { reviewed: b.textContent === "Approve" } });
+      loadLibrary();
+    } else {
+      const idx = Number(b.closest(".clip").querySelector(".hookpick").value);
+      await api(`/api/clips/${id}/rehook`, { method: "POST", body: { index: idx } });
+      toast("New version added to the queue. It shows in the Library when done."); pollJobs();
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+document.addEventListener("change", async (ev) => {
+  const sel = ev.target.closest(".clip .chpick");
+  if (!sel) return;
+  try {
+    const d = await api(`/api/clips/${sel.closest(".clip").dataset.id}/channel`, { method: "POST", body: { channel: sel.value } });
+    toast("Channel saved. Files moved to its folder; titles and hashtags remade." + (d.notes && d.notes.length ? " " + d.notes.join(" ") : ""));
+    loadLibrary();
+  } catch (err) { toast(err.message, true); loadLibrary(); }
+});
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .viralgo");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api(`/api/clips/${b.closest(".clip").dataset.id}/viral`, { method: "POST" });
+    toast("Viral re-render added to the queue. The new copy (with captions) shows in the Library when done."); pollJobs();
+  } catch (err) { toast(err.message, true); b.disabled = false; }
+});
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .chsug, .clip .chremake");
+  if (!b) return;
+  const id = b.closest(".clip").dataset.id;
+  b.disabled = true;
+  try {
+    if (b.classList.contains("chsug")) { await api(`/api/clips/${id}/suggest`, { method: "POST" }); toast("Suggestion updated."); loadLibrary(); }
+    else { await api(`/api/clips/${id}/remake`, { method: "POST" }); toast("Remake added to the queue. The new copy shows in the Library when done."); pollJobs(); }
+  } catch (err) { toast(err.message, true); b.disabled = false; }
+});
+
+// ---------- channels (Settings) ----------
+const CH_KEYS = ["name", "profile", "tone", "hashtags", "gta_hashtags", "title_style", "hook_mode", "hook_font", "hook_color",
+  "cap_font", "cap_size", "cap_color", "cap_highlight", "cap_outline", "cap_words", "sound_dir", "layout", "cap_effect", "look"];
+async function loadChannels() {
+  const d = await api("/api/channels").catch((e) => toast(e.message, true));
+  if (!d) return;
+  const opt = (obj, v) => Object.entries(obj).map(([k, n]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(n)}</option>`).join("");
+  const fonts = Object.fromEntries(d.fonts.map((f) => [f, f]));
+  $("#chAutoRemake").checked = d.auto_remake;
+  $("#chViral").innerHTML = `<label>Unsorted clips look <select id="vUnsorted">${opt(d.looks, d.unsorted_look)}</select></label>
+    <label>Viral font <select id="vFont">${d.viral_fonts.map((f) => `<option ${f === d.viral_font ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>`;
+  $$("#vUnsorted, #vFont").forEach((el) => el.addEventListener("change", () => api("/api/channels/viral", { method: "PUT", body: { unsorted_look: $("#vUnsorted").value, viral_font: $("#vFont").value } })
+    .then(() => toast("Saved.")).catch((err) => toast(err.message, true))));
+  $("#chForms").innerHTML = d.channels.map((c) => `<form class="card chform" data-id="${c.id}">
+    <h2>Channel ${c.id}</h2>
+    <label>Name <input name="name" maxlength="40" value="${esc(c.name)}"></label>
+    <label>Profile <textarea name="profile" maxlength="400" rows="2">${esc(c.profile)}</textarea></label>
+    <label>Tone / style note <textarea name="tone" maxlength="400" rows="2">${esc(c.tone)}</textarea></label>
+    <label>Hashtags (always) <input name="hashtags" value="${esc(c.hashtags)}"></label>
+    <label>Hashtags only when the game is GTA 6 <input name="gta_hashtags" value="${esc(c.gta_hashtags)}"></label>
+    <label>Look <select name="look">${opt(d.looks, c.look || "viral")}</select></label>
+    <p class="muted small">Viral uses its own fixed look (layout, headline, captions, short titles). The settings below are used when the look is Classic.</p>
+    <label>Title style <select name="title_style">${opt(d.title_styles, c.title_style)}</select></label>
+    <div class="row"><label>Hook <select name="hook_mode">${opt(d.hook_modes, c.hook_mode)}</select></label>
+      <label>Hook font <select name="hook_font">${opt(fonts, c.hook_font)}</select></label>
+      <label>Hook colour <input type="color" name="hook_color" value="${esc(c.hook_color)}"></label></div>
+    <label>Caption look (v2) <select name="cap_effect">${opt(d.effects, c.cap_effect)}</select></label>
+    <div class="row"><label>Caption font <select name="cap_font">${opt(fonts, c.cap_font)}</select></label>
+      <label>Size <input type="number" name="cap_size" min="40" max="140" value="${c.cap_size}"></label>
+      <label>Words <input type="number" name="cap_words" min="1" max="4" value="${c.cap_words}"></label></div>
+    <div class="row"><label>Text <input type="color" name="cap_color" value="${esc(c.cap_color)}"></label>
+      <label>Key word <input type="color" name="cap_highlight" value="${esc(c.cap_highlight)}"></label>
+      <label>Outline <input type="color" name="cap_outline" value="${esc(c.cap_outline)}"></label></div>
+    <label>Layout <select name="layout">${opt(d.layouts, c.layout)}</select></label>
+    <label>Music / sound-effect folder (stored for later; not used yet) <input name="sound_dir" value="${esc(c.sound_dir)}" placeholder="empty"></label>
+    <div class="row end"><span class="msg small"></span><button class="btn small primary">Save</button></div>
+  </form>`).join("");
+  $$(".chform").forEach((f) => f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const m = f.querySelector(".msg");
+    try { await api(`/api/channels/${f.dataset.id}`, { method: "PUT", body: Object.fromEntries(CH_KEYS.map((k) => [k, f[k].value])) }); m.className = "msg small"; m.textContent = "Saved."; }
+    catch (err) { m.className = "err small"; m.textContent = err.message; }
+  }));
+}
+
+function hookBox(c) {
+  if (c.variant === "captions") return "";
+  const opts = c.hook_options_v2 || [], chk = c.hook_check;
+  const checks = chk ? `<ul class="hchk">${chk.items.map((i) => `<li class="${i.ok ? "ok-text" : "warn-text"}">${i.ok ? "OK" : "CHECK"}: ${esc(i.check)} (${esc(i.why)})</li>`).join("")}</ul>` : "";
+  return `<details class="hookbox"><summary>Hook: <b>${esc(c.hook_now || "none")}</b> · ${opts.length} grounded option(s)${chk ? (chk.ok ? ' · <span class="ok-text">first-frame check OK</span>' : ' · <span class="warn-text">first-frame check: see below</span>') : ""}</summary>
+    ${c.hook_placement ? `<p class="small muted">Placed: ${esc(c.hook_placement)}</p>` : ""}
+    ${c.hook_extras && c.hook_extras.cold_open ? `<p class="small muted">Cold open: ${esc(c.hook_extras.cold_open.why || c.hook_extras.cold_open.skipped || "")}</p>` : ""}
+    ${c.hook_extras && c.hook_extras.sound_cue ? `<p class="small muted">Sound cue: ${esc(c.hook_extras.sound_cue.file)} (${c.hook_extras.sound_cue.volume_db} dB)</p>` : ""}
+    ${opts.length ? `<ol class="hopts small">${opts.map((o, i) => `<li><label class="check"><input type="radio" name="hk${c.id}" value="${i}" ${i === 0 ? "checked" : ""}> <b>${esc(o.text)}</b></label><span class="muted"> because ${esc(o.support)}</span></li>`).join("")}</ol>`
+      : '<p class="small muted">No option has a real signal behind it, so no hook is suggested.</p>'}
+    <div class="row tight"><input class="hooktext grow" maxlength="40" value="${esc((opts[0] || {}).text || c.hook_now || "")}" placeholder="Your own hook (A-Z, 0-9, ! ? . -)">
+      <button class="btn small hookmake" type="button" title="Makes a new copy with this hook. Old copies are kept.">Make hook version</button></div>
+    ${checks}</details>`;
+}
+document.addEventListener("change", (ev) => {
+  const r = ev.target.closest(".hookbox input[type=radio]");
+  if (!r) return;
+  const card = r.closest(".clip"), c = libClips.find((x) => String(x.id) === card.dataset.id);
+  card.querySelector(".hooktext").value = (c.hook_options_v2[Number(r.value)] || {}).text || "";
+});
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".hookmake");
+  if (!b) return;
+  const card = b.closest(".clip"), c = libClips.find((x) => String(x.id) === card.dataset.id);
+  const text = card.querySelector(".hooktext").value.trim();
+  const r = card.querySelector(".hookbox input[type=radio]:checked"), opt = r ? c.hook_options_v2[Number(r.value)] : null;
+  const edited = !opt || opt.text !== text;
+  try {
+    await api(`/api/clips/${c.id}/hook`, { method: "POST", body: { text, edited, support: opt && !edited ? opt.support : "" } });
+    toast("Hook version added to the queue. It shows in the Library when done."); pollJobs();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- hooks settings ----------
+async function loadHooks() {
+  const d = await api("/api/hooks/settings").catch((e) => toast(e.message, true));
+  if (!d) return;
+  const f = $("#hookForm");
+  f.hook_engine.value = d.settings.hook_engine; f.hook_cold_open.checked = d.settings.hook_cold_open;
+  f.hook_sfx.checked = d.settings.hook_sfx; f.sfx_dir.value = d.settings.sfx_dir; f.sfx_volume_db.value = d.settings.sfx_volume_db;
+}
+$("#hookForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#hookMsg");
+  try {
+    await api("/api/hooks/settings", { method: "PUT", body: { hook_engine: f.hook_engine.value, hook_cold_open: f.hook_cold_open.checked,
+      hook_sfx: f.hook_sfx.checked, sfx_dir: f.sfx_dir.value, sfx_volume_db: f.sfx_volume_db.value } });
+    m.className = "msg"; m.textContent = "Saved.";
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+
+$("#chRescore").onclick = () => api("/api/channels/rescore_all", { method: "POST", body: {} })
+  .then(() => { toast("Re-scoring added to the queue (low priority)."); pollJobs(); }).catch((e) => toast(e.message, true));
+$("#chAutoRemake").addEventListener("change", (e) => api("/api/channels/auto_remake", { method: "PUT", body: { on: e.target.checked } })
+  .then(() => toast(e.target.checked ? "Auto remake ON." : "Auto remake OFF.")).catch((err) => toast(err.message, true)));
+
+// ---------- publishing sheet ----------
+$("#sheetBtn").onclick = () => { $("#sheetModal").classList.remove("hidden"); if (!$("#sheetDay").value) $("#sheetDay").value = new Date().toISOString().slice(0, 10); };
+$$(".sheetClose").forEach((b) => (b.onclick = () => $("#sheetModal").classList.add("hidden")));
+$("#sheetMake").onclick = async () => {
+  const mode = document.querySelector('input[name="sheetMode"]:checked').value;
+  try {
+    const d = await api("/api/sheet/export", { method: "POST", body: { mode, day: $("#sheetDay").value } });
+    $("#sheetText").value = d.text;
+    $("#sheetInfo").className = "small msg"; $("#sheetInfo").textContent = `${d.clips} clip(s). Saved as ${d.file}`;
+    $("#sheetDl").href = `/api/sheet/download/${encodeURIComponent(d.name)}`; $("#sheetDl").classList.remove("hidden");
+  } catch (err) { $("#sheetInfo").className = "small err"; $("#sheetInfo").textContent = err.message; }
+};
+$("#sheetCopy").onclick = async () => {
+  const t = $("#sheetText"); if (!t.value) return;
+  try { await navigator.clipboard.writeText(t.value); toast("Copied. Paste it into Claude chat."); }
+  catch { t.select(); document.execCommand("copy"); toast("Copied."); }
+};
+$("#pasteBtn").onclick = () => { $("#pasteModal").classList.remove("hidden"); $("#pasteSave").disabled = true; };
+$$(".pasteClose").forEach((b) => (b.onclick = () => $("#pasteModal").classList.add("hidden")));
+$("#pasteText").addEventListener("input", () => { $("#pasteSave").disabled = true; $("#pastePreview").innerHTML = ""; });
+$("#pasteCheck").onclick = async () => {
+  const m = $("#pasteMsg");
+  try {
+    const d = await api("/api/sheet/check", { method: "POST", body: { text: $("#pasteText").value } });
+    const okItems = d.items.filter((x) => !x.errors.length);
+    const diff = (a, b) => a === b ? `<span class="muted">(no change)</span> ${esc(b)}` : `<del>${esc(a) || "<i>empty</i>"}</del><br><ins>${esc(b)}</ins>`;
+    $("#pastePreview").innerHTML = (d.errors.length ? `<div class="warn">${d.errors.map(esc).join("<br>")}</div>` : "") + d.items.map((x) => `
+      <div class="card pv ${x.errors.length ? "bad" : ""}"><b>Clip ${x.id}</b> · ${esc(x.streamer)}${x.asked_id !== x.id ? ` <span class="muted small">(you wrote ${x.asked_id}: a copy of clip ${x.id}, saved for all copies)</span>` : ""}
+        ${x.errors.length ? `<p class="err">Will NOT be saved: ${x.errors.map(esc).join(" ")}</p>` : ""}
+        ${x.warnings.length ? `<p class="warn-text small">${x.warnings.map(esc).join(" ")}</p>` : ""}
+        ${x.channel_new ? `<p class="small"><b>Channel</b><br>${diff(x.channel_old, x.channel_new)}</p>` : ""}
+        <p class="small"><b>Title</b><br>${diff(x.old.title, x.new.title)}</p>
+        <p class="small"><b>Description</b><br>${diff(x.old.description, x.new.description).replace(/\n/g, "<br>")}</p>
+        <p class="small"><b>Hashtags</b><br>${diff(x.old.hashtags, x.new.hashtags)}</p>
+        <p class="small"><b>Files</b><br>${x.files.map((f) => f.new && f.new !== f.old ? `${esc(f.old)} → <b>${esc(f.new)}</b>` : `${esc(f.old)} (keeps its name)`).join("<br>")}</p></div>`).join("");
+    $("#pasteSave").disabled = !okItems.length;
+    m.className = okItems.length ? "small msg" : "small err";
+    m.textContent = `${okItems.length} of ${d.items.length} block(s) can be saved.` + (d.errors.length ? ` ${d.errors.length} problem(s) above.` : "");
+  } catch (err) { m.className = "small err"; m.textContent = err.message; $("#pasteSave").disabled = true; }
+};
+$("#pasteSave").onclick = async () => {
+  if (!(await confirmBox("Save these titles, descriptions and hashtags, and rename the files to match? Nothing is posted."))) return;
+  try {
+    const d = await api("/api/sheet/apply", { method: "POST", body: { text: $("#pasteText").value } });
+    $("#pasteMsg").className = "small msg";
+    $("#pasteMsg").textContent = `Saved ${d.saved.length} clip(s).` + (d.skipped.length ? ` Skipped ${d.skipped.length} with errors.` : "") + (d.notes.length ? " " + d.notes.join(" ") : "");
+    $("#pasteSave").disabled = true; loadLibrary();
+  } catch (err) { $("#pasteMsg").className = "small err"; $("#pasteMsg").textContent = err.message; }
+};
+
+// ---------- live ----------
+const BADGES = {
+  recording: '<span class="badge rec">RECORDING</span>', waiting: '<span class="badge wait">WAITING (OFFLINE)</span>',
+  connecting: '<span class="badge wait">CONNECTING</span>', reconnecting: '<span class="badge wait">RECONNECTING</span>',
+  starting: '<span class="badge wait">STARTING</span>', error: '<span class="badge live">ERROR</span>',
+  offline: '<span class="badge live">OFFLINE: NO INTERNET</span>',
+  stopped: '<span class="badge">STOPPED</span>', off: '<span class="badge">OFF</span>',
+};
+const stateBadge = (st) => BADGES[st] || `<span class="badge">${esc(st)}</span>`;
+const clockT = (t) => (t ? new Date(t * 1000).toLocaleTimeString() : "N/A");
+const dateT = (t) => (t ? new Date(t * 1000).toLocaleString() : "N/A");
+const durT = (s) => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`; };
+let feedKey = "";
+
+async function loadLive() {
+  const d = await api("/api/live").catch((e) => { toast(e.message, true); return null; });
+  if (!d) return;
+  const y = d.system;
+  const pill = (label, val, hot) => `<span class="pill ${hot ? "hot" : ""}">${label}<b>${val}</b></span>`;
+  $("#liveSys").innerHTML = [
+    pill("CPU", y.cpu == null ? "N/A" : y.cpu.toFixed(0) + "%", y.cpu > 85),
+    pill("RAM free", gb(y.ram_free) + " of " + gb(y.ram_total), y.ram_free < 600e6),
+    pill("Recordings disk free", gb(y.rec_free), false),
+    pill("Clips disk free", gb(y.clips_free), false),
+    pill("Running", `${d.active} of ${d.limit}`, false),
+    pill("Disk", d.health ? `${d.health.disk.gb_per_hour} GB/h, ${d.health.disk.hours_left == null ? "N/A" : d.health.disk.hours_left + " h left"}` : "N/A", d.health && d.health.disk.warn),
+    pill("Internet need", d.health ? `${d.health.net.now_mbps} Mbit/s` + (d.health.net.connection_mbps ? ` of ${d.health.net.connection_mbps}` : "") : "N/A", d.health && d.health.net.warn_now),
+    pill("Chat connection", esc(d.chat.state) + (d.chat.detail ? " · " + esc(d.chat.detail) : ""), d.chat.state === "reconnecting"),
+  ].join("");
+  renderHealth(d);
+  renderNet(d.net, d.chat);
+  renderRecovery(d.recovery, d.gaps);
+  $("#liveWarn").innerHTML = d.warnings.slice(-3).reverse().map((w) => `<div class="warn">${clockT(w.t)}: ${esc(w.msg)}</div>`).join("");
+  $("#liveGrid").innerHTML = d.streamers.map(liveCard).join("") || '<p class="muted">No streamers. Add them on the Streamers page.</p>';
+  renderAuto(d.auto);
+
+  const ids = d.feed.map((c) => c.id).join(",");
+  if (ids !== feedKey) {                      // only redraw the feed when it changes (keeps videos playing)
+    feedKey = ids;
+    $("#liveFeed").innerHTML = d.feed.length ? d.feed.map((c) => `<div class="fitem">
+      <div class="ph" data-id="${c.id}">${c.exists ? '<button class="btn small fplay">Preview</button>' : '<span class="err small">File missing</span>'}</div>
+      <b>${esc(c.streamer)}</b> · ${clockT(c.moment)}<br>${c.duration != null ? c.duration.toFixed(1) + " s" : "N/A"} · ${gb(c.size)}
+      ${c.review === "reviewed" ? '<span class="tag done">Reviewed</span>' : '<span class="tag review">Needs review</span>'}</div>`).join("")
+      : '<p class="muted">No live clips yet.</p>';
+    $$(".fplay").forEach((b) => (b.onclick = () => {
+      const ph = b.closest(".ph"), v = document.createElement("video");
+      v.controls = true; v.autoplay = true; v.src = `/media/${ph.dataset.id}`; ph.replaceWith(v);
+    }));
+  }
+  $("#liveEvents").innerHTML = d.events.length
+    ? `<table><thead><tr><th>Time</th><th>Streamer</th><th>Messages</th><th>x normal</th><th>Top chat words</th><th>Hook used</th><th>Result</th></tr></thead><tbody>${
+      d.events.map((e) => `<tr><td>${clockT(e.t)}</td><td>${esc(e.streamer)}</td><td>${e.msgs} (${e.users} chatters)</td><td>${e.x ?? "N/A"}</td>
+        <td class="small">${(e.top || []).slice(0, 5).map(([w, n]) => `${esc(w)}(${n})`).join(", ")}</td>
+        <td class="small">${esc(((e.hooks || [])[0] || {}).text || "")}</td>
+        <td class="small">${esc(e.status)}${e.message ? ": " + esc(e.message) : ""}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="muted">No events yet. Chat needs about 2 minutes of history before an event can fire.</p>';
+}
+
+function renderNet(n, ch) {
+  if (!n) return;
+  const now = Date.now() / 1000;
+  let h = "";
+  if (!n.online) {
+    h = `<div class="offline"><b>OFFLINE: waiting for internet</b> since ${clockT(n.since)} (${durT(now - n.since)}).
+      Last check ${clockT(n.last_check)} failed${n.error ? ": " + esc(n.error) : ""}.<br>
+      Recording, chat and download jobs retry with growing waits and carry on by themselves when the internet is back.
+      Video from the time the internet is down cannot be recorded.${n.fake ? " <i>(test: fake outage)</i>" : ""}</div>`;
+  } else if (n.history && n.history.length) {
+    const o = n.history[n.history.length - 1];
+    if (now - o.end < 3600) h = `<div class="warn">Internet was down from ${clockT(o.start)} to ${clockT(o.end)} (${durT(o.end - o.start)}). Everything reconnected by itself.</div>`;
+  }
+  if (ch && ch.gave_up) h += `<div class="offline">${esc(ch.gave_up)}</div>`;
+  $("#netBanner").innerHTML = h;
+}
+const RKIND = { startup: "App", interrupted: "Interrupted", restart: "Restarted", resume: "Resumed", resumed: "Recording again",
+  gap: "Gap", internet: "Internet", chat: "Chat", job: "Queue", giveup: "GAVE UP" };
+let recKey = "";
+function renderRecovery(log, gaps) {
+  const key = JSON.stringify([log && log[0] && log[0].id, gaps && gaps.map((g) => [g.id, g.end, g.reason])]);
+  if (key === recKey) return;
+  recKey = key;
+  $("#recoveryLog").innerHTML = log && log.length ? `<table><thead><tr><th>Time</th><th>What</th><th>Streamer</th><th>Details</th></tr></thead><tbody>${
+    log.map((r) => `<tr><td class="small">${dateT(r.t)}</td><td><span class="tag ${r.kind === "giveup" || r.kind === "interrupted" ? "review" : "done"}">${esc(RKIND[r.kind] || r.kind)}</span></td>
+      <td>${esc(r.streamer || "")}</td><td class="small">${esc(r.msg)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Nothing yet.</p>';
+  $("#gapList").innerHTML = gaps && gaps.length ? `<table><thead><tr><th>Streamer</th><th>From</th><th>To</th><th>Length</th><th>Why</th></tr></thead><tbody>${
+    gaps.map((g) => `<tr><td>${esc(g.streamer)}</td><td class="small">${dateT(g.start)}</td><td class="small">${g.open ? "<b>still no video</b>" : dateT(g.end)}</td>
+      <td>${durT((g.open ? Date.now() / 1000 : g.end) - g.start)}</td><td class="small">${esc(g.reason)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No gaps logged.</p>';
+}
+
+function renderAuto(a) {
+  if (!a) return;
+  if (!autoBusy) $("#autoSwitch").checked = a.on;
+  $("#autoLabel").textContent = a.on ? "ON" : "OFF";
+  $(".autocard").classList.toggle("on", a.on);
+  $("#autoDetail").textContent = !a.on ? "Off. Use Start on a card to run a streamer by hand."
+    : a.checking ? `Checking ${a.checking} now...`
+    : a.last_check ? `Last check ${clockT(a.last_check)}, next about ${clockT(a.next_check)}. ${a.detail}` : "Starting the first check...";
+  $("#autoLog").innerHTML = a.log.map((x) => `<li>${clockT(x.t)}: ${esc(x.msg)}</li>`).join("");
+}
+let autoBusy = false;
+$("#autoSwitch").addEventListener("change", async (e) => {
+  autoBusy = true;
+  try {
+    const d = await api("/api/live/auto", { method: "POST", body: { on: e.target.checked } });
+    toast(e.target.checked ? "Auto mode ON. Checking LIVE streamers now." : "Auto mode OFF. Running streamers keep running.");
+    renderAuto(d.auto);
+  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  autoBusy = false;
+  setTimeout(loadLive, 1500);
+});
+
+function liveCard(s) {
+  const c = s.chat, le = s.last_event, r = s.rules || {};
+  const chat = !c ? "N/A (no chat counted yet)" : `${c.n} msgs (${c.users} chatters)`;
+  const normal = !c ? "N/A" : c.warm ? `${c.base} msgs / 10 s (median of the last 5 min)` : `learning (${c.hist ?? 0} of 12 buckets)`;
+  const xn = !c || c.x == null ? "N/A" : `${c.x}x`;
+  const ev = !le ? "none yet" : `${clockT(le.t)} · ${le.msgs} msgs · ${le.x}x · ${esc(le.status || "")}${le.message ? " · " + esc(le.message) : ""}`;
+  const buttons = s.running
+    ? `<button class="btn small lclip" ${s.state === "recording" ? "" : "disabled"} title="Cut the last seconds now">Clip now</button><button class="btn small danger lstop">Stop</button>`
+    : `<button class="btn small primary lstart" ${s.permission ? "" : "disabled"}>Start</button>`;
+  return `<div class="card lcard ${s.state === "recording" ? "rec" : ""}" data-slot="${s.slot}">
+    <div class="top"><span class="name">${esc(s.username)}${s.auto ? ' <span class="tag done">AUTO</span>' : ""}</span>${stateBadge(s.state)}</div>
+    ${s.permission ? "" : '<p class="err small">Permission not confirmed (Streamers page). Cannot start.</p>'}
+    <dl>
+      <dt>Status</dt><dd>${esc(s.detail || (s.running ? "" : "Not started"))}${s.next_try ? ` <span class="muted small">(next try ${clockT(s.next_try)})</span>` : ""}</dd>
+      ${s.last_data ? `<dt>Last video received</dt><dd>${clockT(s.last_data)}</dd>` : ""}
+      ${s.restarts ? `<dt>Auto restarts</dt><dd>${s.restarts} in the last 30 min (limit 6)</dd>` : ""}
+      <dt>Stream</dt><dd>${s.title ? esc(s.title) + (s.category ? " · " + esc(s.category) : "") : "N/A"}</dd>
+      <dt>Quality</dt><dd>${esc(s.quality || "N/A")}</dd>
+      <dt>Current file</dt><dd>${s.file ? esc(s.file) + " · " + gb(s.file_size) : "N/A"}</dd>
+      <dt>Recorded (session)</dt><dd>${s.session_size != null ? gb(s.session_size) : "N/A"}</dd>
+      <dt>Chat connection</dt><dd>${esc(s.chat_conn || "N/A")}</dd>
+      <dt>Last 10 s</dt><dd>${chat}</dd>
+      <dt>Normal level</dt><dd>${normal}</dd>
+      <dt>x normal</dt><dd>${xn}</dd>
+      <dt>Clip rules</dt><dd>≥ ${r.threshold}x normal and ≥ ${r.min_msgs} msgs / 10 s, ${r.gap} s apart</dd>
+      <dt>Last event</dt><dd>${ev}</dd>
+      <dt>Clips made</dt><dd>${s.clips_made}</dd>
+      <dt>Facecam box</dt><dd>${s.facecam ? "saved" : '<span class="warn-text">not set: Split clips use Blurred</span>'}</dd>
+    </dl>
+    ${s.gave_up ? `<p class="err small"><b>${esc(s.gave_up)}</b></p>` : ""}
+    ${s.running ? `<div class="why"><b>Why no clip right now:</b> ${esc(s.reason || "N/A")}</div>` : ""}
+    ${s.manual_stop ? '<p class="muted small">You stopped this one, so Auto mode leaves it alone until Auto is switched off and on again.</p>' : ""}
+    ${s.errors.length ? `<details><summary>Errors (${s.errors.length})</summary><ul class="errs">${s.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : ""}
+    <div class="row end">${buttons}</div></div>`;
+}
+
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".lstart, .lstop, .lclip");
+  if (!b) return;
+  const slot = b.closest(".lcard").dataset.slot;
+  const act = b.classList.contains("lstart") ? "start" : b.classList.contains("lstop") ? "stop" : "clipnow";
+  if (act === "stop" && !(await confirmBox("Stop recording this streamer? The recording so far is kept."))) return;
+  b.disabled = true;
+  try {
+    await api(`/api/live/${slot}/${act}`, { method: "POST" });
+    toast(act === "start" ? "Started." : act === "stop" ? "Stopping..." : "Clip added. It will be cut in a moment.");
+  } catch (err) { toast(err.message, true); }
+  loadLive();
+});
+
+async function loadRecordings() {
+  const d = await api("/api/recordings").catch((e) => { toast(e.message, true); return null; });
+  if (!d) return;
+  $("#recInfo").textContent = `Folder: ${d.rec_dir} · ${d.recordings.length} file(s), ${gb(d.total)} total · ${gb(d.free)} free on that disk. ` +
+    "Recordings are never deleted automatically unless you turn on retention in Settings.";
+  $("#recList").innerHTML = d.recordings.length
+    ? `<table><thead><tr><th>Streamer</th><th>File</th><th>Size</th><th>Last written</th><th></th></tr></thead><tbody>${
+      d.recordings.map((r) => `<tr><td>${esc(r.streamer)}</td><td class="small">${esc(r.name)}${r.status === "interrupted" ? ` <span class="tag review" title="${esc(r.note || "")}">INTERRUPTED</span><br><span class="muted">${esc(r.note || "")}</span>` : ""}</td><td>${gb(r.size)}</td>
+        <td class="small">${new Date(r.modified * 1000).toLocaleString()}</td>
+        <td>${r.in_use ? '<span class="badge rec">IN USE</span>' : `<button class="btn small danger recdel" data-path="${esc(r.path)}">Delete</button>`}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="muted">No recordings yet.</p>';
+  $$(".recdel").forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox(`Delete the recording ${b.dataset.path}? Clips already made are kept, but new hook versions can no longer be made from it. This cannot be undone.`))) return;
+    try { await api("/api/recordings/delete", { method: "POST", body: { path: b.dataset.path } }); toast("Deleted."); }
+    catch (err) { toast(err.message, true); }
+    loadRecordings();
+  }));
+}
+$("#recRefresh").onclick = loadRecordings;
+
+const LIVE_KEYS = ["live_max", "live_quality", "live_part_min", "live_min_free_gb", "live_threshold", "live_min_msgs",
+  "live_gap", "live_delay", "live_before", "live_after", "live_retention_days", "rec_dir"];
+async function loadLiveSettings() {
+  const d = await api("/api/live/settings").catch((e) => toast(e.message, true));
+  if (!d) return;
+  for (const k of LIVE_KEYS) $("#liveSetForm")[k].value = d.settings[k];
+  $("#liveSetMsg").textContent = "";
+}
+$("#liveSetForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#liveSetMsg");
+  try {
+    await api("/api/live/settings", { method: "PUT", body: Object.fromEntries(LIVE_KEYS.map((k) => [k, f[k].value])) });
+    m.className = "msg"; m.textContent = "Saved.";
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+
+// ---------- system ----------
+async function loadSystem() {
+  const d = await api("/api/system").catch(() => null);
+  if (!d) return;
+  const meter = (p) => `<div class="meter"><span class="${p > 85 ? "hot" : ""}" data-w="${p}"></span></div>`;
+  const cards = [
+    d.cpu == null ? `<div class="card stat"><span class="muted">CPU</span><div class="big">N/A</div><p class="small muted">First reading in 2 seconds...</p></div>`
+      : `<div class="card stat"><span class="muted">CPU (${d.cores} threads)</span><div class="big">${d.cpu.toFixed(0)}%</div>${meter(d.cpu)}</div>`,
+    `<div class="card stat"><span class="muted">RAM</span><div class="big">${d.ram_percent.toFixed(0)}%</div>${meter(d.ram_percent)}
+      <p class="small muted">${gb(d.ram_used)} used of ${gb(d.ram_total)} · <b>${gb(d.ram_free)} free</b></p>
+      ${d.ram_free < 700e6 ? '<p class="small err">Free memory is low. Close other programs before finding moments in big chats.</p>' : ""}</div>`,
+    ...d.disks.map((k) => k.total == null ? `<div class="card stat"><span class="muted">${esc(k.label)}</span><div class="big">N/A</div></div>`
+      : `<div class="card stat"><span class="muted">Disk: ${esc(k.label)}</span><div class="big">${k.percent.toFixed(0)}%</div>${meter(k.percent)}<p class="small muted">${gb(k.free)} free of ${gb(k.total)}</p></div>`),
+    d.gpu ? `<div class="card stat"><span class="muted">GPU: ${esc(d.gpu.name)}</span><div class="big">${d.gpu.percent}%</div>${meter(d.gpu.percent)}<p class="small muted">${d.gpu.used_mb} / ${d.gpu.total_mb} MB</p></div>`
+      : `<div class="card stat"><span class="muted">GPU</span><div class="big">N/A</div><p class="small muted">No tool on this PC can read the GPU honestly (nvidia-smi not found).</p></div>`,
+    `<div class="card stat"><span class="muted">This app (incl. running tools)</span><div class="big">${gb(d.app_ram)}</div><p class="small muted">Saved chats: ${gb(d.chat_cache)} · ${d.current_job ? "1 job running" : "no job running"}, ${d.waiting} waiting</p></div>`,
+  ];
+  $("#sysGrid").innerHTML = cards.join("");
+  requestAnimationFrame(() => $$(".meter span").forEach((s) => (s.style.width = Math.min(100, Number(s.dataset.w)) + "%")));
+}
+
+// ---------- settings ----------
+async function loadSettings() {
+  const d = await api("/api/settings").catch((e) => toast(e.message, true));
+  if (!d) return;
+  const f = $("#setForm");
+  for (const k of ["top", "before", "after", "gap", "clips_dir"]) f[k].value = d.settings[k];
+  $("#dataDir").textContent = `Database and saved chats: ${d.data_dir}`;
+  $("#setMsg").textContent = "";
+}
+$("#setForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#setMsg");
+  try {
+    await api("/api/settings", { method: "PUT", body: Object.fromEntries(["top", "before", "after", "gap", "clips_dir"].map((k) => [k, f[k].value])) });
+    m.className = "msg"; m.textContent = "Saved.";
+    ["#sTop", "#sBefore", "#sAfter", "#sGap"].forEach((id) => ($(id).value = ""));   // VOD page picks up the new defaults
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+$("#pwForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#pwMsg");
+  try {
+    await api("/api/password", { method: "POST", body: { old: f.old.value, password: f.password.value, confirm: f.confirm.value } });
+    f.reset(); m.className = "msg"; m.textContent = "Password changed.";
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+
+// ---------- clip layout settings ----------
+const LAYOUT_NAMES = { split: "Split", blur: "Blurred", centre: "Centre crop", viral: "Viral", viral_full: "Viral (full frame)",
+  reaction: "Reaction", spectacle: "Spectacle", cinematic: "Cinematic", blur2: "Blurred", centretop: "Centre-top", face: "Face-follow" };
+const LAYOUT_KEYS = ["layout", "split_top_pct", "gameplay", "hook_pos"];
+async function loadLayout() {
+  const d = await api("/api/layout").catch((e) => toast(e.message, true));
+  if (!d) return;
+  for (const k of LAYOUT_KEYS) $("#layoutForm")[k].value = d.settings[k];
+  $("#layoutMsg").textContent = "";
+}
+$("#layoutForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#layoutMsg");
+  try {
+    await api("/api/layout", { method: "PUT", body: Object.fromEntries(LAYOUT_KEYS.map((k) => [k, f[k].value])) });
+    m.className = "msg"; m.textContent = "Saved. New clips use this layout.";
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+
+// ---------- facecam box editor ----------
+const face = { slot: null, img: null, box: null, lay: null, drag: null, job: null };
+const fc = $("#faceCanvas"), fctx = fc.getContext("2d"), fp = $("#facePrev"), pctx = fp.getContext("2d");
+
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest(".facebtn");
+  if (b) openFace(Number(b.closest(".scard").dataset.slot));
+});
+async function openFace(slot) {
+  const d = await api(`/api/facecam/${slot}`).catch((e) => { toast(e.message, true); return null; });
+  if (!d) return;
+  editing = true;                                   // pause Streamers page redraws while the editor is open
+  Object.assign(face, { slot, img: null, drag: null, job: null, lay: d.layout,
+    box: d.box ? { x: d.box.x, y: d.box.y, w: d.box.w, h: d.box.h } : null });
+  $("#faceKeep").checked = d.box ? !!d.box.keep_shape : true;
+  $("#faceTitle").textContent = `Facecam box: ${d.streamer}`;
+  $("#faceSrc").value = d.has_recording ? "recording" : "live";
+  showVodFields();
+  $("#faceMsg").textContent = "";
+  $("#faceStatus").textContent = d.box ? "A box is saved. Get a frame to see or change it." : "No box saved yet. Get a frame first.";
+  $("#faceModal").classList.remove("hidden");
+  if (d.frame) loadFrame(`Frame from ${new Date(d.frame_time * 1000).toLocaleString()}.`);
+  else drawFace();
+}
+$("#faceClose").onclick = () => { $("#faceModal").classList.add("hidden"); editing = false; loadStreamers(); };
+const showVodFields = () => $$(".vodonly").forEach((x) => x.classList.toggle("hidden", $("#faceSrc").value !== "vod"));
+$("#faceSrc").onchange = showVodFields;
+
+function loadFrame(note) {
+  const im = new Image();
+  im.onload = () => {
+    face.img = im; fc.width = im.naturalWidth; fc.height = im.naturalHeight;
+    if (face.box && $("#faceKeep").checked) face.box = shapeBox(face.box);
+    $("#faceStatus").textContent = `${note} (${im.naturalWidth}x${im.naturalHeight})` + (face.box ? "" : " Drag a box around the camera.");
+    drawFace();
+  };
+  im.onerror = () => { $("#faceStatus").textContent = "Could not load the frame."; };
+  im.src = `/api/facecam/${face.slot}/frame.jpg?v=${Date.now()}`;
+}
+
+$("#faceGrab").onclick = async () => {
+  try {
+    const d = await api(`/api/facecam/${face.slot}/frame`, { method: "POST", body: { source: $("#faceSrc").value, vod: $("#faceVod").value, t: $("#faceT").value } });
+    face.job = d.job_id; $("#faceGrab").disabled = true; $("#faceStatus").textContent = "Waiting in the queue..."; pollJobs(); waitFrame();
+  } catch (err) { $("#faceStatus").textContent = err.message; }
+};
+async function waitFrame() {
+  if (!face.job || $("#faceModal").classList.contains("hidden")) { $("#faceGrab").disabled = false; return; }
+  const d = await api("/api/jobs").catch(() => null);
+  const j = d && d.jobs.find((x) => x.id === face.job);
+  if (j && ["done", "failed", "cancelled"].includes(j.status)) {
+    $("#faceGrab").disabled = false; face.job = null;
+    if (j.status === "done") loadFrame(j.message); else $("#faceStatus").textContent = j.message || "Failed.";
+    return;
+  }
+  if (j) $("#faceStatus").textContent = j.status === "queued" ? "Waiting in the queue (one job at a time)..." : (j.progress || "Working...");
+  setTimeout(waitFrame, 1200);
+}
+
+// panel shape: width/height in pixels of the top part (1080 x top_px)
+const panelAspect = () => face.lay.width / face.lay.top_px;
+function shapeBox(b) {
+  const W = fc.width, H = fc.height, A = panelAspect();
+  const cx = (b.x + b.w / 2) * W, cy = (b.y + b.h / 2) * H;
+  let w = Math.sqrt(b.w * W * b.h * H * A), h = w / A;
+  if (w > W) { w = W; h = w / A; }
+  if (h > H) { h = H; w = h * A; }
+  const x = Math.min(Math.max(0, cx - w / 2), W - w), y = Math.min(Math.max(0, cy - h / 2), H - h);
+  return { x: x / W, y: y / H, w: w / W, h: h / H };
+}
+$("#faceKeep").onchange = () => { if (face.box && face.img && $("#faceKeep").checked) face.box = shapeBox(face.box); drawFace(); };
+
+function canvasPoint(e) {
+  const r = fc.getBoundingClientRect();
+  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+}
+fc.addEventListener("pointerdown", (e) => {
+  if (!face.img) return;
+  const p = canvasPoint(e), b = face.box;
+  fc.setPointerCapture(e.pointerId);
+  if (b && p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h) face.drag = { mode: "move", dx: p.x - b.x, dy: p.y - b.y };
+  else face.drag = { mode: "draw", sx: p.x, sy: p.y };
+});
+fc.addEventListener("pointermove", (e) => {
+  if (!face.drag) return;
+  const p = canvasPoint(e), d = face.drag;
+  if (d.mode === "move") {
+    const b = face.box;
+    b.x = Math.min(1 - b.w, Math.max(0, p.x - d.dx)); b.y = Math.min(1 - b.h, Math.max(0, p.y - d.dy));
+  } else {
+    let w = Math.abs(p.x - d.sx), h = Math.abs(p.y - d.sy);
+    if ($("#faceKeep").checked) {                         // lock to the top panel's shape
+      const A = panelAspect() * fc.height / fc.width;     // the same shape in 0..1 units
+      h = w / A;
+      const maxH = p.y >= d.sy ? 1 - d.sy : d.sy;
+      if (h > maxH) { h = maxH; w = h * A; }
+      const maxW = p.x >= d.sx ? 1 - d.sx : d.sx;
+      if (w > maxW) { w = maxW; h = w / A; }
+    }
+    face.box = { x: p.x >= d.sx ? d.sx : d.sx - w, y: p.y >= d.sy ? d.sy : d.sy - h, w, h };
+  }
+  drawFace();
+});
+fc.addEventListener("pointerup", () => { face.drag = null; drawFace(); });
+
+function drawFace() {
+  const W = fc.width, H = fc.height, b = face.box;
+  fctx.clearRect(0, 0, W, H);
+  if (!face.img) {
+    fctx.fillStyle = "#9a9ab0"; fctx.font = `${Math.round(W / 30)}px Segoe UI`; fctx.textAlign = "center";
+    fctx.fillText("No frame yet. Press Get frame.", W / 2, H / 2);
+  } else {
+    fctx.drawImage(face.img, 0, 0);
+    if (b) {
+      fctx.fillStyle = "rgba(0,0,0,.5)";
+      fctx.fillRect(0, 0, W, b.y * H); fctx.fillRect(0, (b.y + b.h) * H, W, H);
+      fctx.fillRect(0, b.y * H, b.x * W, b.h * H); fctx.fillRect((b.x + b.w) * W, b.y * H, W, b.h * H);
+      fctx.strokeStyle = "#8b5cf6"; fctx.lineWidth = Math.max(2, W / 400); fctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
+    }
+  }
+  drawPreview();
+}
+
+// Rough preview of the 1080x1920 result (the real clip is made by ffmpeg with the same rules).
+function drawPreview() {
+  const PW = fp.width, PH = fp.height, s = PW / face.lay.width, top = Math.round(face.lay.top_px * s);
+  pctx.fillStyle = "#000"; pctx.fillRect(0, 0, PW, PH);
+  const im = face.img, b = face.box;
+  if (!im) return;
+  const IW = im.naturalWidth, IH = im.naturalHeight;
+  const fit = (sx, sy, sw, sh, dx, dy, dw, dh, cover) => {
+    if (cover) {
+      const k = Math.max(dw / sw, dh / sh), cw = dw / k, ch = dh / k;
+      pctx.drawImage(im, sx + (sw - cw) / 2, sy + (sh - ch) / 2, cw, ch, dx, dy, dw, dh);
+      return;
+    }
+    const k = Math.min(dw / sw, dh / sh);
+    pctx.globalAlpha = 0.35; pctx.drawImage(im, sx, sy, sw, sh, dx, dy, dw, dh); pctx.globalAlpha = 1;   // stands in for the blur
+    pctx.drawImage(im, sx, sy, sw, sh, dx + (dw - sw * k) / 2, dy + (dh - sh * k) / 2, sw * k, sh * k);
+  };
+  const mode = face.lay.layout;
+  if (mode === "centre") fit(0, 0, IW, IH, 0, 0, PW, PH, true);
+  else if (mode === "blur" || !b) fit(0, 0, IW, IH, 0, 0, PW, PH, false);
+  else {
+    fit(b.x * IW, b.y * IH, b.w * IW, b.h * IH, 0, 0, PW, top, false);
+    fit(0, 0, IW, IH, 0, top, PW, PH - top, face.lay.gameplay === "crop");
+    pctx.fillStyle = "#8b5cf6"; pctx.fillRect(0, top - 1, PW, 2);
+  }
+  const split = mode === "split" && b;
+  const hy = !split ? PH * 0.12 : face.lay.hook_pos === "facecam_top" ? 40 * s : top - 14 * s - 72 * s;
+  pctx.fillStyle = "rgba(255,255,255,.85)"; pctx.fillRect(PW * 0.22, hy, PW * 0.56, 72 * s);
+  pctx.fillStyle = "#000"; pctx.font = "bold 9px Segoe UI"; pctx.textAlign = "center"; pctx.fillText("HOOK (first 3 s)", PW / 2, hy + 72 * s * 0.65);
+  pctx.setLineDash([4, 3]); pctx.strokeStyle = "#fcd34d"; pctx.strokeRect(6, 1300 * s, PW - 12, 300 * s); pctx.setLineDash([]);
+  pctx.fillStyle = "#fcd34d"; pctx.fillText("captions (later)", PW / 2, 1300 * s + 34);
+  if (mode === "split" && !b) pctx.fillText("No box: Blurred layout", PW / 2, 14);
+}
+
+$("#faceSave").onclick = async () => {
+  if (!face.box || !face.img) { $("#faceMsg").className = "err small"; $("#faceMsg").textContent = "Get a frame and draw a box first."; return; }
+  try {
+    await api(`/api/facecam/${face.slot}`, { method: "PUT", body: { ...face.box, keep_shape: $("#faceKeep").checked, src_w: fc.width, src_h: fc.height, source: $("#faceStatus").textContent.slice(0, 200) } });
+    $("#faceMsg").className = "msg small"; $("#faceMsg").textContent = "Saved. New clips of this streamer use the Split layout.";
+  } catch (err) { $("#faceMsg").className = "err small"; $("#faceMsg").textContent = err.message; }
+};
+$("#faceDel").onclick = async () => {
+  if (!(await confirmBox("Remove the saved facecam box? This streamer's clips will use the Blurred layout until you draw a new one."))) return;
+  try {
+    await api(`/api/facecam/${face.slot}`, { method: "DELETE" });
+    face.box = null; drawFace(); $("#faceMsg").className = "msg small"; $("#faceMsg").textContent = "Removed.";
+  } catch (err) { toast(err.message, true); }
+};
+
+// ---------- captions ----------
+const CAP_KEYS = ["caption_words", "caption_size", "caption_color", "caption_highlight", "caption_outline", "caption_min_free_mb",
+  "caption_engine", "caption_effect", "caption_font"];
+async function loadCaptions() {
+  const d = await api("/api/captions/settings").catch((e) => toast(e.message, true));
+  if (!d) return;
+  const f = $("#capForm");
+  const opts = (o) => (Array.isArray(o) ? o.map((x) => [x, x]) : Object.entries(o)).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+  f.caption_engine.innerHTML = opts(d.engines); f.caption_effect.innerHTML = opts(d.effects); f.caption_font.innerHTML = opts(d.fonts);
+  for (const k of CAP_KEYS) f[k].value = d.settings[k];
+  f.caption_auto.checked = d.settings.caption_auto;
+  f.caption_model.value = d.tools.default_model || "base";
+  f.caption_backfill.checked = d.settings.caption_backfill; f.caption_backfill_idle_min.value = d.settings.caption_backfill_idle_min;
+  $("#capBackfill").textContent = "Older clips: " + (d.backfill_status || "N/A");
+  const m = Object.entries(d.tools.models).map(([k, v]) => `${k}: ${v.file} ${v.found ? "found" : "MISSING"}`).join(", ");
+  $("#capTools").textContent = `whisper.cpp: ${d.tools.whisper ? "found" : "NOT FOUND"} (${d.tools.whisper_path}). Models: ${m}.`;
+  $("#capMsg").textContent = "";
+}
+$("#capForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#capMsg");
+  try {
+    await api("/api/captions/settings", { method: "PUT", body: { ...Object.fromEntries(CAP_KEYS.map((k) => [k, f[k].value])), caption_auto: f.caption_auto.checked,
+      caption_backfill: f.caption_backfill.checked, caption_backfill_idle_min: f.caption_backfill_idle_min.value, caption_model: f.caption_model.value } });
+    m.className = "msg"; m.textContent = "Saved.";
+  } catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".clip .capbtn");
+  if (!b) return;
+  try {
+    await api(`/api/clips/${b.closest(".clip").dataset.id}/caption`, { method: "POST" });
+    toast("Captions added to the queue. The new copy shows in the Library when done."); pollJobs();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Auto VOD ----------
+const AV_STATE = { ok: "OK", no_vods: "NO VODS", error: "ERROR", live_recorded: "RECORDED LIVE", no_permission: "NO PERMISSION", not_checked: "NOT CHECKED" };
+const AV_STATUS = { new: "queued", waiting_broadcast: "waiting: broadcast not ended", chat: "downloading chat", finding: "finding moments",
+  cutting: "cutting clips", done: "done", failed: "failed", skipped: "skipped" };
+let avBusy = false, avKey = "";
+async function loadAutoVod(first) {
+  const d = await api("/api/autovod").catch((e) => { toast(e.message, true); return null; });
+  if (!d) return;
+  if (!avBusy) $("#avSwitch").checked = d.on;
+  $("#avLabel").textContent = d.on ? "ON" : "OFF";
+  $("#avCard").classList.toggle("on", d.on);
+  const a = d.activity || {};
+  $("#avNow").innerHTML = !d.on ? "Off." : a.vod ? `<b>Working on VOD ${esc(a.vod)}</b> (${esc(a.streamer || "")}): ${esc(AV_STATUS[a.stage] || a.stage || "")}. ${esc(a.detail || "")}`
+    : `<b>Waiting:</b> ${esc(d.waiting || "N/A")}`;
+  if (d.on && a.vod && d.waiting) $("#avNow").innerHTML += `<br><b>Paused:</b> ${esc(d.waiting)}`;
+  $("#avKey").innerHTML = d.key ? '<span class="ok-text">Twitch key saved: new VODs are found by themselves.</span>'
+    : '<span class="warn-text">No Twitch developer key: new VODs are NOT found by themselves. Add VOD links by hand, or add a free key in the settings below.</span>';
+  const pill = (l, v, hot) => `<span class="pill ${hot ? "hot" : ""}">${l}<b>${v}</b></span>`;
+  const st = d.settings;
+  $("#avSys").innerHTML = [pill("RAM free", gb(d.ram_free), d.ram_free < st.autovod_min_free_mb * 1e6), pill("CPU", d.cpu == null ? "N/A" : d.cpu.toFixed(0) + "%", d.cpu > st.autovod_max_cpu),
+    pill("Allowed hours", `${String(st.autovod_start_h).padStart(2, "0")}:00-${String(st.autovod_end_h).padStart(2, "0")}:00 ${d.in_hours ? "(now: yes)" : "(now: no)"}`, !d.in_hours),
+    pill("Clips per VOD", st.autovod_max_clips, false)].join("");
+  $("#avStreamers").innerHTML = `<table><thead><tr><th>Streamer</th><th>State</th><th>Details</th><th>Last check</th><th>Next check</th></tr></thead><tbody>${
+    d.streamers.map((x) => `<tr><td>${esc(x.streamer)}</td><td><span class="tag ${x.state === "ok" ? "done" : x.state === "error" || x.state === "no_vods" ? "review" : ""}">${esc(AV_STATE[x.state] || x.state)}</span></td>
+      <td class="small">${esc(x.detail)}</td><td class="small">${x.last_check ? dateT(x.last_check) : "N/A"}</td><td class="small">${x.next_check && d.key ? clockT(x.next_check) : "N/A"}</td></tr>`).join("")}</tbody></table>`;
+  const key = JSON.stringify(d.vods.map((v) => [v.vod, v.status, v.message, v.clips_made]));
+  if (key !== avKey) {
+    avKey = key;
+    $("#avVods").innerHTML = d.vods.length ? `<table><thead><tr><th>VOD</th><th>Streamer</th><th>Title</th><th>Length</th><th>Status</th><th>Clips</th><th>Details</th><th></th></tr></thead><tbody>${
+      d.vods.map((v) => `<tr><td><a class="small" href="https://www.twitch.tv/videos/${esc(v.vod)}" target="_blank" rel="noopener noreferrer">${esc(v.vod)}</a></td><td>${esc(v.streamer)}</td>
+        <td class="small">${esc(v.title || "N/A")}</td><td>${v.length ? hms(v.length) : "N/A"}</td>
+        <td><span class="tag ${v.status === "done" ? "done" : v.status === "failed" ? "live" : "review"}">${esc(AV_STATUS[v.status] || v.status)}</span></td>
+        <td>${v.planned && v.planned.length ? `${v.clips_made || 0} of ${v.planned.length}` : v.status === "done" ? "0" : "N/A"}</td>
+        <td class="small">${esc(v.message || "")}${v.chat_mb ? `<br><span class="muted">chat ${v.chat_mb} MB; downloader peak RAM ${v.chat_peak_mb ?? "N/A"} MB</span>` : ""}</td>
+        <td>${["failed", "skipped"].includes(v.status) ? `<button class="btn small avretry" data-vod="${esc(v.vod)}">Try again</button>` : !["done"].includes(v.status) ? `<button class="btn small ghost avskip" data-vod="${esc(v.vod)}">Skip</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">No VODs yet.</p>';
+  }
+  if (first) {
+    const s = await api("/api/streamers").catch(() => null);
+    if (s) $("#avSlot").innerHTML = s.streamers.filter((x) => x.username && !x.archived && (x.platform || "twitch") === "twitch").map((x) => `<option value="${x.slot}" ${x.permission ? "" : "disabled"}>${esc(x.username)}${x.permission ? "" : " (permission not confirmed)"}</option>`).join("");
+    const f = $("#avSetForm");
+    for (const k of AV_KEYS) f[k].value = st[k] ?? "";
+  }
+}
+const AV_KEYS = ["autovod_check_min", "autovod_start_h", "autovod_end_h", "autovod_max_clips", "autovod_min_free_mb", "autovod_max_cpu", "autovod_days", "twitch_client_id", "twitch_client_secret"];
+$("#avSwitch").addEventListener("change", async (e) => {
+  avBusy = true;
+  try { await api("/api/autovod/on", { method: "POST", body: { on: e.target.checked } }); toast(e.target.checked ? "Auto VOD ON." : "Auto VOD OFF."); }
+  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  avBusy = false; loadAutoVod(false);
+});
+$("#avAdd").onclick = async () => {
+  const m = $("#avAddMsg");
+  try { await api("/api/autovod/add", { method: "POST", body: { slot: $("#avSlot").value, vod: $("#avVod").value } }); m.className = "small msg"; m.textContent = "Added."; $("#avVod").value = ""; loadAutoVod(false); }
+  catch (err) { m.className = "small err"; m.textContent = err.message; }
+};
+$("#avSetForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#avSetMsg");
+  try { await api("/api/autovod/settings", { method: "PUT", body: Object.fromEntries(AV_KEYS.map((k) => [k, f[k].value])) }); m.className = "msg"; m.textContent = "Saved."; loadAutoVod(true); }
+  catch (err) { m.className = "err"; m.textContent = err.message; }
+});
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".avretry, .avskip");
+  if (!b) return;
+  if (b.classList.contains("avskip") && !(await confirmBox(`Skip VOD ${b.dataset.vod}? Clips already made are kept.`))) return;
+  try { await api(`/api/autovod/${b.dataset.vod}/${b.classList.contains("avretry") ? "retry" : "skip"}`, { method: "POST" }); loadAutoVod(false); }
+  catch (err) { toast(err.message, true); }
+});
+
+// ---------- start with Windows ----------
+const LEN_KEYS = ["clip_len_mode", "clip_min", "clip_max", "clip_lead", "clip_tail", "clip_search_before", "clip_search_after", "clip_live_safety"];
+async function loadLen() {
+  const d = await api("/api/smartlen").catch((e) => toast(e.message, true));
+  if (!d) return;
+  const f = $("#lenForm");
+  LEN_KEYS.forEach((k) => (f[k].value = d.settings[k]));
+  f.clip_use_speech.checked = !!d.settings.clip_use_speech;
+  f.clip_payoff_first.checked = d.settings.clip_payoff_first !== false;
+  f.clip_loop_end.checked = d.settings.clip_loop_end !== false;
+}
+$("#lenForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, m = $("#lenMsg"), b = {};
+  LEN_KEYS.forEach((k) => (b[k] = f[k].value));
+  b.clip_use_speech = f.clip_use_speech.checked;
+  b.clip_payoff_first = f.clip_payoff_first.checked; b.clip_loop_end = f.clip_loop_end.checked;
+  try { await api("/api/smartlen", { method: "PUT", body: b }); m.className = "msg ok"; m.textContent = "Saved."; }
+  catch (err) { m.className = "msg err"; m.textContent = err.message; }
+});
+let HL = null;
+async function loadHookLib() {
+  const d = await api("/api/hooklib").catch((e) => toast(e.message, true));
+  if (!d) return;
+  HL = d;
+  const sel = $("#hlGrp"), keep = sel.value;
+  sel.innerHTML = d.themes.map((t) => `<option value="${esc(t.grp)}">${esc(t.grp)} (${d.hooks.filter((h) => h.grp === t.grp).length})</option>`).join("");
+  sel.value = keep && d.themes.some((t) => t.grp === keep) ? keep : (d.themes[0] || {}).grp;
+  const sigOpts = (cur) => Object.keys(d.signals).map((k) => `<option value="${k}" ${k === cur ? "selected" : ""}>${k}</option>`).join("");
+  $("#hlNewSig").innerHTML = sigOpts("any");
+  $("#hlOn").checked = d.on; $("#hlListOn").checked = d.list_on !== false; $("#hlDays").value = d.repeat_days; $("#hlLoud").value = d.loud_db;
+  renderHookLib();
+}
+function renderHookLib() {
+  const g = $("#hlGrp").value, t = HL.themes.find((x) => x.grp === g) || {};
+  $("#hlTheme").value = t.theme || ""; $("#hlThemeOn").checked = t.enabled !== 0; $("#hlNewGrp").value = g || "";
+  const sigOpts = (cur) => Object.keys(HL.signals).map((k) => `<option value="${k}" ${k === cur ? "selected" : ""}>${k}</option>`).join("");
+  const rows = HL.hooks.filter((h) => h.grp === g).map((h) => `<tr data-id="${h.id}">
+    <td><input class="hlT" maxlength="48" value="${esc(h.text)}"></td><td><select class="hlS">${sigOpts(h.signal)}</select></td>
+    <td><input class="hlE" type="checkbox" ${h.enabled ? "checked" : ""} title="enabled"></td>
+    <td><button class="btn small hlSave" type="button">Save</button> <button class="btn small danger hlDel" type="button">Delete</button></td></tr>`).join("");
+  $("#hlList").innerHTML = `<table><thead><tr><th>Hook</th><th>Signal</th><th>On</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+$("#hlGrp")?.addEventListener("change", renderHookLib);
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("#hlList .hlSave, #hlList .hlDel, #hlAdd, #hlThemeSave, #hlSaveSet");
+  if (!b) return;
+  const m = $("#hlMsg");
+  try {
+    if (b.id === "hlAdd") await api("/api/hooklib", { method: "POST", body: { text: $("#hlNewText").value, signal: $("#hlNewSig").value, grp: $("#hlNewGrp").value } });
+    else if (b.id === "hlThemeSave") await api("/api/hooklib/theme", { method: "PUT", body: { grp: $("#hlGrp").value, theme: $("#hlTheme").value, enabled: $("#hlThemeOn").checked } });
+    else if (b.id === "hlSaveSet") await api("/api/hooklib/settings", { method: "PUT", body: { on: $("#hlOn").checked, list_on: $("#hlListOn").checked, hook_repeat_days: $("#hlDays").value, hook_loud_db: $("#hlLoud").value } });
+    else {
+      const tr = b.closest("tr"), id = tr.dataset.id;
+      if (b.classList.contains("hlDel")) { if (!(await confirmBox("Delete this hook?"))) return; await api(`/api/hooklib/${id}`, { method: "DELETE" }); }
+      else await api(`/api/hooklib/${id}`, { method: "PUT", body: { text: tr.querySelector(".hlT").value, signal: tr.querySelector(".hlS").value, enabled: tr.querySelector(".hlE").checked, grp: $("#hlGrp").value } });
+    }
+    m.className = "msg ok"; m.textContent = "Saved."; if (b.id === "hlAdd") $("#hlNewText").value = "";
+    loadHookLib();
+  } catch (err) { m.className = "msg err"; m.textContent = err.message; }
+});
+const LP_NAMES = { split: "Split", blur: "Blurred", centre: "Centre crop", face: "Face-follow" };
+async function loadLayoutProfiles() {
+  const d = await api("/api/layoutprof").catch(() => null);
+  if (!d) return;
+  const v = Date.now();
+  $("#lpList").innerHTML = d.streamers.filter((s) => s.permission).map((s) => {
+    const p = s.profile;
+    const st = !p ? '<span class="badge off">NO PROFILE</span>' : p.status === "confirmed" ? '<span class="badge ok">CONFIRMED</span>'
+      : p.status === "flagged" ? '<span class="badge live">FLAGGED</span>' : '<span class="badge no">AUTO: please confirm</span>';
+    return `<div class="lprow" data-slot="${s.slot}"><div class="row between"><b>${esc(s.streamer)}</b> ${st}
+      <span class="small muted">${p ? esc(LP_NAMES[p.layout] || p.layout) + " · " + esc(p.layout_why || "") : s.has_recording ? "" : "no recordings on this PC yet"}</span></div>
+      ${p ? `<p class="small">${esc((p.details || {}).borders || "")}. Focus ${p.focus_x} (${esc((p.details || {}).focus_why || "")})${p.flag ? `<br><span class="err">${esc(p.flag)}</span>` : ""}</p>` : ""}
+      ${s.before ? `<div class="row tight"><img class="lpimg" src="/api/layoutprof/${s.slot}/before.jpg?v=${v}" alt="before"><img class="lpimg tall" src="/api/layoutprof/${s.slot}/after.jpg?v=${v}" alt="after"></div>` : ""}
+      <div class="row tight">
+        <button class="btn small lpDet" type="button" ${s.has_recording ? "" : "disabled"}>${s.job ? "Detecting..." : p ? "Detect again" : "Detect"}</button>
+        ${p ? `<label class="inline small">Layout <select class="lpLay">${Object.entries(LP_NAMES).map(([k, n]) => `<option value="${k}" ${p.layout === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="inline small">Focus <input class="lpFocus" type="range" min="0" max="1" step="0.05" value="${p.focus_x}"></label>
+        <button class="btn small lpSave" type="button">Save + preview</button><button class="btn small primary lpOk" type="button">Confirm</button>` : ""}
+      </div></div>`;
+  }).join("") || '<p class="muted small">Tick Permission confirmed for a streamer first.</p>';
+}
+$("#lpReload")?.addEventListener("click", loadLayoutProfiles);
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".lpDet, .lpSave, .lpOk");
+  if (!b) return;
+  const row = b.closest(".lprow"), slot = row.dataset.slot;
+  try {
+    if (b.classList.contains("lpDet")) { await api(`/api/layoutprof/${slot}/detect`, { method: "POST" }); toast("Detection added to the queue (about 30-60 s)."); pollJobs(); }
+    else {
+      const body = { focus_x: row.querySelector(".lpFocus").value, layout: row.querySelector(".lpLay").value };
+      if (b.classList.contains("lpOk")) body.confirm = true;
+      await api(`/api/layoutprof/${slot}`, { method: "PUT", body }); toast(body.confirm ? "Profile confirmed." : "Saved; preview updated.");
+    }
+    loadLayoutProfiles();
+  } catch (err) { toast(err.message, true); }
+});
+async function loadWords() {
+  const d = await api("/api/wordlists").catch(() => null);
+  if (!d) return;
+  $("#wordLists").innerHTML = Object.entries(d.lists).map(([k, v]) => `<label>${esc(d.names[k])} <textarea class="wl" data-k="${k}" rows="2">${esc(v)}</textarea></label>`).join("");
+}
+$("#wordSave")?.addEventListener("click", async () => {
+  const b = {}; $$("#wordLists .wl").forEach((t) => (b[t.dataset.k] = t.value));
+  try { await api("/api/wordlists", { method: "PUT", body: b }); $("#wordMsg").className = "msg ok"; $("#wordMsg").textContent = "Saved."; }
+  catch (e) { $("#wordMsg").className = "msg err"; $("#wordMsg").textContent = e.message; }
+});
+function renderHealth(d) {
+  const h = d.health; if (!h) return;
+  $("#liveHealth").innerHTML = h.ok ? '<span class="ok-text">New recordings allowed.</span>'
+    : `<span class="err">New recordings PAUSED: ${esc(h.reasons.join("; "))}. Running recordings keep going.</span>`;
+}
+$("#startAll")?.addEventListener("click", async () => {
+  try { const r = await api("/api/live/start_all", { method: "POST" }); toast(`Started: ${r.started.join(", ") || "none"}` + (r.skipped.length ? `. Not started: ${r.skipped.join(" | ")}` : "")); loadLive(); }
+  catch (e) { toast(e.message, true); }
+});
+$("#stopAll")?.addEventListener("click", async () => {
+  if (!(await confirmBox("Stop ALL live recordings? (Recordings so far are kept.)"))) return;
+  try { const r = await api("/api/live/stop_all", { method: "POST" }); toast(`Stopped: ${r.stopped.join(", ") || "none"}`); loadLive(); }
+  catch (e) { toast(e.message, true); }
+});
+const HW_KEYS = ["live_max", "jobs_parallel", "ffmpeg_threads", "pause_ram_mb", "pause_cpu_pct", "connection_mbps", "queue_max_live"];
+async function loadHardware() {
+  const d = await api("/api/hardware").catch(() => null);
+  if (!d) return;
+  const f = $("#hwForm"); HW_KEYS.forEach((k) => (f[k].value = d.settings[k]));
+  const x = d.detected, h = d.health;
+  $("#hwInfo").innerHTML = `This PC: ${x.threads} CPU threads, ${x.ram_gb} GB RAM, ${x.disk_free_gb ?? "N/A"} GB free on the recordings disk.
+    Suggested for it: ${d.defaults.live_max} recordings, ${d.defaults.jobs_parallel} job(s) at once. Running now: ${d.threads_running} job thread(s).
+    Disk: ${h.disk.gb_per_hour} GB/hour now, ${h.disk.hours_left == null ? "N/A" : h.disk.hours_left + " h"} until the stop limit.
+    ${h.ok ? "" : `<br><span class="err">New recordings paused: ${esc(h.reasons.join("; "))}</span>`}`;
+}
+$("#hwForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault(); const f = e.target, b = {}; HW_KEYS.forEach((k) => (b[k] = f[k].value));
+  try { const r = await api("/api/hardware", { method: "PUT", body: b }); $("#hwMsg").className = "msg ok"; $("#hwMsg").textContent = "Saved. " + (r.note || ""); loadHardware(); }
+  catch (err) { $("#hwMsg").className = "msg err"; $("#hwMsg").textContent = err.message; }
+});
+$("#sSearch")?.addEventListener("input", () => loadStreamers(true));
+$("#sSort")?.addEventListener("change", () => loadStreamers(true));
+async function loadUpdate() {
+  const d = await api("/api/update").catch(() => null);
+  if (!d) return;
+  $("#updInfo").textContent = d.ok ? `Version ${d.head || "N/A"} · ${d.remote ? "linked to GitHub" : "no GitHub link yet"}` : d.why;
+  $("#updCheck").disabled = !d.ok || !d.remote;
+}
+let updNotes = null;
+$("#updCheck")?.addEventListener("click", async () => {
+  const m = $("#updMsg"); m.className = "msg"; m.textContent = "Checking...";
+  try {
+    const c = await api("/api/update/check", { method: "POST" });
+    updNotes = c;
+    m.className = "msg ok"; m.textContent = c.behind ? `${c.behind} new version(s): ${c.notes.join(" | ")}${c.needs_packages ? " (installs new packages)" : ""}` : "Up to date.";
+    $("#updApply").classList.toggle("hidden", !c.behind);
+  } catch (e) { m.className = "msg err"; m.textContent = e.message; }
+});
+$("#updApply")?.addEventListener("click", async () => {
+  const c = updNotes || {};
+  if (!(await confirmBox(`Apply ${c.behind} update(s)? Your database is backed up first and a failed update is rolled back.${c.needs_packages ? " New Python packages will be installed from pypi.org." : ""}`))) return;
+  const m = $("#updMsg"); m.className = "msg"; m.textContent = "Updating (backup, download, self-test)...";
+  try { const r = await api("/api/update/apply", { method: "POST", body: { confirm: true } }); m.className = "msg ok"; m.textContent = r.message; $("#updApply").classList.add("hidden"); }
+  catch (e) { m.className = "msg err"; m.textContent = e.message; }
+});
+async function loadDoctor() {
+  try {
+    const d = await api("/api/doctor");
+    const rows = d.items.map((i) => `<tr><td>${i.ok ? '<span class="badge ok">OK</span>' : i.required ? '<span class="badge live">MISSING</span>' : '<span class="badge wait">missing</span>'}</td>
+      <td><b>${esc(i.name)}</b><br><span class="muted small">for ${esc(i.what_for)}${i.required ? "" : " (optional)"}</span></td>
+      <td class="small">${i.ok ? "" : esc(i.how)}</td></tr>`).join("");
+    $("#doctorList").innerHTML = `<table class="tbl"><tbody>${rows}</tbody></table>` +
+      (d.missing_required.length ? `<p class="bad small">Needed before the studio works fully: ${esc(d.missing_required.join(", "))}</p>` : '<p class="small">All needed tools found.</p>');
+  } catch (e) { $("#doctorList").textContent = "Tools check failed: " + e.message; }
+}
+$("#doctorBtn")?.addEventListener("click", loadDoctor);
+let startupOn = false;
+async function loadStartup() {
+  const d = await api("/api/startup").catch((e) => toast(e.message, true));
+  if (!d) return;
+  startupOn = d.exists;
+  $("#startupInfo").innerHTML = d.exists ? `<span class="ok-text">ON.</span> Shortcut: ${esc(d.path)}`
+    : `OFF. The shortcut would be created here: ${esc(d.path)} (runs ${esc(d.target)})`;
+  $("#startupBtn").textContent = d.exists ? "Remove shortcut" : "Create startup shortcut";
+  $("#startupBtn").className = d.exists ? "btn danger" : "btn primary";
+}
+$("#startupBtn").onclick = async () => {
+  const q = startupOn ? "Remove the startup shortcut? The studio will no longer start when you log in."
+    : "Create a shortcut in your Windows Startup folder so the studio starts (minimized) when you log in? You can remove it any time here.";
+  if (!(await confirmBox(q))) return;
+  try {
+    await api("/api/startup", { method: "POST", body: { on: !startupOn } });
+    $("#startupMsg").className = "msg"; $("#startupMsg").textContent = startupOn ? "Removed." : "Created.";
+  } catch (err) { $("#startupMsg").className = "err"; $("#startupMsg").textContent = err.message; }
+  loadStartup();
+};
+
+// ---------- start ----------
+(async () => {
+  try {
+    const s = await api("/api/state");
+    if (s.logged_in) { CSRF = s.csrf; enterApp(); } else showAuth(s.setup);
+  } catch (err) { document.body.textContent = err.message; }
+})();

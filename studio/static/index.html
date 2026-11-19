@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Clipping Studio</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<!-- Login / first-start password -->
+<div id="auth" class="auth hidden">
+  <form id="authForm" class="card auth-card">
+    <div class="brand big"><span class="dot"></span>AI Clipping Studio</div>
+    <p id="authText" class="muted"></p>
+    <label>Password <input id="pw1" type="password" autocomplete="current-password" required></label>
+    <label id="pw2wrap" class="hidden">Type it again <input id="pw2" type="password" autocomplete="new-password"></label>
+    <button class="btn primary" type="submit" id="authBtn">Log in</button>
+    <p id="authErr" class="err"></p>
+  </form>
+</div>
+
+<div id="shell" class="shell hidden">
+  <aside class="side">
+    <div class="brand"><span class="dot"></span>Clipping Studio</div>
+    <nav>
+      <button data-page="streamers" class="nav active">Streamers</button>
+      <button data-page="live" class="nav">Live</button>
+      <button data-page="autovod" class="nav">Auto VOD</button>
+      <button data-page="vod" class="nav">Clip a VOD</button>
+      <button data-page="old" class="nav">Clip old content</button>
+      <button data-page="library" class="nav">Clip Library</button>
+      <button data-page="review" class="nav">Review</button>
+      <button data-page="system" class="nav">System</button>
+      <button data-page="settings" class="nav">Settings</button>
+    </nav>
+    <button id="logout" class="btn ghost small">Log out</button>
+  </aside>
+
+  <main>
+    <!-- Queue status bar -->
+    <div id="queuebar" class="queuebar">
+      <span id="qdot" class="qdot"></span>
+      <span id="qtext">Queue: idle</span>
+      <button id="qcancel" class="btn ghost small hidden">Cancel</button>
+    </div>
+
+    <!-- Streamers -->
+    <section id="page-streamers" class="page active">
+      <div class="head">
+        <div><h1>Streamers</h1><p class="muted">Twitch streamers and YouTube creators, as many as you like (<span id="streamerCount"></span>).
+          Nothing is clipped from anyone until you tick "Permission confirmed". Removing never deletes recordings or clips.</p></div>
+        <div class="row nomargin"><input id="sSearch" placeholder="Search" style="width:10em">
+          <select id="sSort"><option value="slot">Order added</option><option value="name">Name A-Z</option><option value="live">LIVE first</option><option value="perm">Permission first</option></select>
+          <button id="addStreamer" class="btn primary">+ Add streamer</button>
+          <button id="checkLive" class="btn">Check LIVE status</button></div>
+      </div>
+      <p id="liveInfo" class="muted small"></p>
+      <div class="card">
+        <div class="row between"><h2>Facecam boxes (automatic)</h2>
+          <div class="row nomargin"><button id="fcAutoAll" class="btn small primary" type="button">Auto-detect all (from recordings)</button>
+            <button id="fcReset" class="btn small danger" type="button">Reset all boxes</button></div></div>
+        <p class="muted small">Uses OpenCV's free YuNet face detector on this PC: ~36 frames spread over the newest recordings, keeps the
+          face position that stays still in a corner or edge, and grows it into a camera box. You confirm or adjust it with the
+          "Facecam box" editor. No stable face = no box (Blurred layout) until you draw one. A box is re-checked on new recordings
+          and FLAGGED (not used) if the camera seems to have moved.</p>
+        <div id="fcResults"></div>
+      </div>
+      <div class="card">
+        <div class="row between"><h2>Layout profiles (per streamer)</h2><button id="lpReload" class="btn small" type="button">Refresh</button></div>
+        <p class="muted small">Each streamer's stream looks different. "Detect" reads 16 frames of the newest recordings: facecam box
+          (YuNet), black borders / still overlay frames around the game (cut off: green box), and where the action is (focus).
+          Facecam = Split, no facecam = Blurred; talking/vlog creators = face-follow. Check the before/after frames and press
+          Confirm. A new recording that looks different FLAGS the profile (then the whole frame is used until you check it).
+          The focus slider moves the crop left/right when the gameplay is cropped. Nothing is ever stretched.</p>
+        <div id="lpList"></div>
+      </div>
+      <div id="streamerGrid" class="grid"></div>
+      <div id="archivedBox" class="hidden"><h2 class="sub">Archived (nothing recorded or clipped; clips and notes kept)</h2>
+        <div id="archivedGrid" class="grid"></div></div>
+      <p id="removedList" class="muted small"></p>
+    </section>
+
+    <!-- Live -->
+    <section id="page-live" class="page">
+      <div class="head">
+        <div><h1>Live</h1><p class="muted">Records live streams, watches public chat, and cuts a clip when chat gets loud. Clips go to the Library as "Needs review". Nothing is posted.</p></div>
+      </div>
+      <div id="netBanner"></div>
+      <div id="liveWarn"></div>
+      <div class="card"><div class="row between"><div id="liveHealth" class="small"></div>
+        <div class="row nomargin"><button id="startAll" class="btn small primary" type="button">Start all</button>
+        <button id="stopAll" class="btn small danger" type="button">Stop all</button></div></div></div>
+      <div class="card autocard">
+        <div class="row between">
+          <div class="grow2"><h2>Auto mode</h2>
+            <p class="muted small">When ON, the studio checks every 2 minutes which streamers with "Permission confirmed" are LIVE, and starts recording, chat watching and automatic clipping for them (up to "Streamers at once" in Settings). It stays on after a restart. Nothing is ever posted.</p></div>
+          <label class="switch"><input type="checkbox" id="autoSwitch"><span class="slider"></span><b id="autoLabel">OFF</b></label>
+        </div>
+        <p id="autoDetail" class="small"></p>
+        <ul id="autoLog" class="autolog small muted"></ul>
+      </div>
+      <div id="liveSys" class="sysstrip"></div>
+      <div id="liveGrid" class="grid live"></div>
+      <div class="card">
+        <div class="row between"><h2>New live clips</h2><button class="btn small" data-go="library">Open Clip Library</button></div>
+        <div id="liveFeed" class="feed"></div>
+      </div>
+      <div class="card">
+        <h2>Chat events</h2>
+        <p class="muted small">Why each event fired. A clip is cut a few seconds after the event.</p>
+        <div id="liveEvents"></div>
+      </div>
+      <div class="card">
+        <h2>Recovery events</h2>
+        <p class="muted small">Real events: app starts, interrupted recordings, automatic restarts, resumed streamers,
+          internet and chat outages. Video from a time when the app or PC was off, or the internet was down, cannot be recovered.</p>
+        <div id="recoveryLog"></div>
+        <h2 class="mt">Gaps (no video recorded)</h2>
+        <div id="gapList"></div>
+      </div>
+      <div class="card">
+        <div class="row between"><h2>Recordings</h2><button id="recRefresh" class="btn small">Refresh</button></div>
+        <p id="recInfo" class="muted small"></p>
+        <div id="recList"></div>
+      </div>
+    </section>
+
+    <!-- Auto VOD -->
+    <section id="page-autovod" class="page">
+      <div class="head"><div><h1>Auto VOD</h1><p class="muted">Clips the newest finished broadcasts of streamers with "Permission confirmed" who are not being recorded live. Same layout, hook, captions, title and hashtags as live clips. Clips go to the Library as "Needs review". Nothing is posted.</p></div></div>
+      <div class="card autocard" id="avCard">
+        <div class="row between">
+          <div class="grow2"><h2>Auto VOD mode</h2>
+            <p class="muted small">Each VOD is processed once: final check (the broadcast must have ended), chat download, the same moment finder as chat-clips-safe.mjs (reading the chat in small pieces), then one clip at a time. Live clips and your own jobs always go first.</p></div>
+          <label class="switch"><input type="checkbox" id="avSwitch"><span class="slider"></span><b id="avLabel">OFF</b></label>
+        </div>
+        <p id="avNow" class="small"></p>
+        <p id="avKey" class="small"></p>
+      </div>
+      <div id="avSys" class="sysstrip"></div>
+      <div class="card"><h2>Streamers</h2><div id="avStreamers"></div></div>
+      <div class="card">
+        <h2>Add a VOD by hand</h2>
+        <div class="row">
+          <label class="grow">Streamer <select id="avSlot"></select></label>
+          <label class="grow2">VOD link <input id="avVod" placeholder="https://www.twitch.tv/videos/1234567890"></label>
+          <button id="avAdd" class="btn primary" type="button">Add to Auto VOD</button>
+        </div>
+        <p id="avAddMsg" class="small"></p>
+      </div>
+      <div class="card"><h2>VODs</h2><div id="avVods"></div></div>
+      <form id="avSetForm" class="card">
+        <h2>Auto VOD settings</h2>
+        <div class="row">
+          <label>Check each streamer every (min) <input name="autovod_check_min" type="number" min="5" max="1440"></label>
+          <label>Allowed from hour <input name="autovod_start_h" type="number" min="0" max="24"></label>
+          <label>until hour <input name="autovod_end_h" type="number" min="0" max="24"></label>
+          <label>Clips per VOD <input name="autovod_max_clips" type="number" min="1" max="20"></label>
+        </div>
+        <div class="row">
+          <label>Only if free RAM above (MB) <input name="autovod_min_free_mb" type="number" min="300" max="4000"></label>
+          <label>Only if CPU below (%) <input name="autovod_max_cpu" type="number" min="20" max="100"></label>
+          <label>VODs from the last (days) <input name="autovod_days" type="number" min="1" max="60"></label>
+        </div>
+        <p class="muted small">Hours: 0 to 24 = any time; e.g. 1 to 8 = only at night (1:00-8:00). Clip length (seconds before/after the spike) is the same as Live mode.</p>
+        <h2 class="mt">Twitch developer key (optional, free)</h2>
+        <p class="small">To find new VODs by itself, the studio needs Twitch's official API key. It is free:
+          go to <b>dev.twitch.tv/console</b>, log in, "Register Your Application" (any name, OAuth Redirect URL
+          <code>http://localhost</code>, category "Application Integration", client type "Confidential"), then copy the
+          Client ID and press "New Secret". The key is stored only in this PC's database and only sent to Twitch.
+          Without a key, add VOD links by hand above.</p>
+        <div class="row">
+          <label class="grow">Client ID <input name="twitch_client_id" autocomplete="off"></label>
+          <label class="grow">Client Secret <input name="twitch_client_secret" type="password" autocomplete="off"></label>
+        </div>
+        <div class="row end"><span id="avSetMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+    </section>
+
+    <!-- Clip a VOD -->
+    <section id="page-vod" class="page">
+      <div class="head"><div><h1>Clip a VOD</h1><p class="muted">Find the moments where chat went wild, then cut them as 9:16 clips.</p></div></div>
+      <div class="card">
+        <h2>Clip from a video file or YouTube (no chat)</h2>
+        <p class="warn-text small">YouTube's terms limit downloading videos without permission. Only use creators who gave you
+          permission, and keep proof in their note. Safest: a video file the creator gave you. If a YouTube download is
+          blocked, the studio says so (it never gets around blocks, logins, age checks or DRM): ask for the file instead.</p>
+        <p class="muted small">Without chat, moments are found from sound and picture only (loudness peaks, laughing/shouting,
+          scene changes, then fast talking and laugh/tip words on the best candidates). This finds fewer good moments than
+          chat does, so review more. One heavy job at a time; big files are read in pieces. YouTube chat is not used
+          (it needs the official API with your own key).</p>
+        <div class="row">
+          <label>Creator <select id="vidStreamer"></select></label>
+          <label>Source <select id="vidKind"><option value="file">Video file on this PC</option><option value="youtube">YouTube video link (yt-dlp)</option><option value="ytlive">YouTube live link (record, then clip)</option></select></label>
+          <label class="grow">Path or link <input id="vidSource" placeholder="C:\Videos\creator.mp4  or  https://www.youtube.com/watch?v=..."></label>
+          <label>Clips <input id="vidTop" type="number" min="1" max="20" value="5" style="width:5em"></label>
+          <label>Live minutes <input id="vidMin" type="number" min="5" max="480" value="60" style="width:6em"></label>
+          <button id="vidGo" class="btn primary" type="button">Start</button>
+        </div>
+        <p id="vidMsg" class="msg"></p>
+      </div>
+      <div class="card">
+        <div class="row">
+          <label class="grow">Streamer <select id="vodStreamer"></select></label>
+          <label class="grow2">VOD link <input id="vodLink" placeholder="https://www.twitch.tv/videos/1234567890"></label>
+        </div>
+        <div class="row">
+          <label>Top N <input id="sTop" type="number" min="1" max="20"></label>
+          <label>Seconds before <input id="sBefore" type="number" min="0" max="120"></label>
+          <label>Seconds after <input id="sAfter" type="number" min="1" max="120"></label>
+          <label>Gap (s) <input id="sGap" type="number" min="10" max="3600"></label>
+          <label class="grow">Hook text (optional) <input id="sHook" maxlength="40" placeholder="English only, e.g. NO WAY"></label>
+        </div>
+        <div class="row end">
+          <span id="vodErr" class="err"></span>
+          <button id="findBtn" class="btn primary">Find moments</button>
+        </div>
+      </div>
+
+      <div id="vodJob" class="card hidden"></div>
+
+      <div class="card">
+        <div class="row between">
+          <h2>Moments</h2>
+          <label class="inline">Search result <select id="sessionPick"></select></label>
+        </div>
+        <div id="sessionInfo" class="muted small"></div>
+        <div id="moments"></div>
+        <div class="row end">
+          <span class="muted small">Cut top N re-runs chat-clips-safe.mjs with the settings above.</span>
+          <button id="cutTopBtn" class="btn primary" disabled>Cut top N</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Library -->
+    <section id="page-library" class="page">
+      <div class="head"><div><h1>Clip Library</h1><p class="muted">Every clip has an .info.json next to it with the streamer credit, source link and its original file name. Nothing is ever posted: clips stay "Needs review" until you approve them.</p></div>
+        <div class="row end nomargin">
+          <label class="inline small">Channel <select id="libChannel"><option value="all">All channels</option></select></label>
+          <label class="check small"><input type="checkbox" id="libOnlyReview"> Needs review only</label>
+          <label class="check small" title="Only clips ticked 'Approved to post' (listed in Approved to post\queue.csv)"><input type="checkbox" id="libOnlyApproved"> Approved</label>
+          <label class="inline small">Sort <select id="libSort"><option value="score">Post-worthy score (best first)</option><option value="new">Newest first</option></select></label>
+          <button id="rescoreBtn" class="btn" title="Measure every clip again (one at a time, waits while RAM is low)">Re-score all</button>
+          <button id="sheetBtn" class="btn">Export publishing sheet</button>
+          <button id="pasteBtn" class="btn">Paste results</button>
+          <button id="refreshLib" class="btn">Refresh</button></div></div>
+      <div id="libGrid" class="grid lib"></div>
+    </section>
+
+    <!-- Clip old content -->
+    <section id="page-old" class="page">
+      <div class="head"><div><h1>Clip old content</h1><p class="muted">Your live recordings, past Twitch VODs and past YouTube videos.
+        Every moment is scored first: 70 or more becomes a clip (no limit), under 70 is not rendered and goes to "Not made".
+        Clips go through the normal steps (smart length, layout, hook, captions, sync check, upload copy) and stay "Needs review". Nothing is posted.</p></div></div>
+      <div class="card">
+        <div class="row between"><h2>Who to clip</h2>
+          <div class="row nomargin"><button id="oldAll" class="btn small" type="button">Tick all</button>
+            <button id="oldNone" class="btn small" type="button">Untick all</button>
+            <button id="oldAdd" class="btn small primary" type="button">+ Add streamer</button></div></div>
+        <p class="muted small">Only streamers with "Permission confirmed" can be ticked. Unticked or removed streamers are skipped, also in the middle of a run.</p>
+        <div id="oldList" class="row"></div>
+        <label>Twitch VOD or YouTube video links (one per line; they count only for ticked streamers)
+          <textarea id="oldLinks" rows="3" placeholder="https://www.twitch.tv/videos/1234567890&#10;https://www.youtube.com/watch?v=..."></textarea></label>
+        <div class="row">
+          <label class="check small"><input type="checkbox" id="oldRec" checked> Re-scan my live recordings</label>
+          <label class="check small"><input type="checkbox" id="oldVods" checked> Find recent VODs (needs a Twitch developer key in Auto VOD settings)</label>
+          <button id="oldStart" class="btn primary" type="button">Start</button></div>
+        <p class="muted small">VODs: the chat is downloaded first and only each moment's time range of the video. YouTube: only the low-bitrate sound track (to find loud moments) and each moment's time range.</p>
+      </div>
+      <div class="card">
+        <div class="row between"><h2>Progress</h2>
+          <div class="row nomargin"><button id="oldPause" class="btn" type="button">Pause</button></div></div>
+        <p id="oldProgress" class="big small"></p>
+        <p id="oldMsg" class="small"></p>
+        <div id="oldNotes" class="small muted"></div>
+        <details class="small"><summary>Items of this run</summary><div id="oldItems"></div></details>
+        <details class="small"><summary id="oldNmSum">Not made (score under 70)</summary><div id="oldNm"></div></details>
+        <p class="muted small">One heavy job at a time (live clips go first). Before every item free RAM and disk are checked; the run waits with a message while either is low and carries on by itself. Nothing is deleted.</p>
+      </div>
+    </section>
+
+    <!-- Review queue -->
+    <section id="page-review" class="page">
+      <div class="head"><div><h1>Fast review</h1><p class="muted">One clip at a time. Keys: <b>A</b> approve, <b>R</b> reject,
+        <b>N</b> or <b>&rarr;</b> next, <b>P</b> or <b>&larr;</b> previous, <b>E</b> edit title, <b>H</b> edit hook, <b>Esc</b> leave a box.
+        Approved clips are COPIED to "Ready to post / date / channel" with the chosen thumbnail and the text file.
+        Nothing is posted: you post by hand.</p></div>
+        <div class="row end nomargin"><span id="rvCount" class="muted small"></span><button id="rvReload" class="btn">Reload</button></div></div>
+      <div id="rvBox" class="card"></div>
+    </section>
+
+    <!-- System -->
+    <section id="page-system" class="page">
+      <div class="head"><div><h1>System</h1><p class="muted">Real readings from this PC, updated every 3 seconds while this page is open.</p></div></div>
+      <div id="sysGrid" class="grid"></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="page-settings" class="page">
+      <div class="head"><div><h1>Settings</h1></div></div>
+      <div class="card">
+        <h2>Channels</h2>
+        <p class="muted small">Your three pages. Each clip belongs to ONE channel (or Unsorted). Titles, descriptions,
+          hashtags, hooks, captions and layout follow the channel's profile, so the pages do not look like copies.
+          GTA hashtags are only used when the clip's game really is GTA 6. Hook, caption and layout changes apply to clips
+          and captions made from now on (use "Remake in channel look" in the Library for older clips).</p>
+        <div id="chViral" class="row"></div>
+        <label class="check"><input type="checkbox" id="chAutoRemake"> Remake automatically in the channel look when the channel is decided after
+          cutting (a second encode per clip, low priority; off by default to save CPU)</label>
+        <div class="row"><button id="chRescore" class="btn small" type="button">Check all suggestions again</button>
+          <span class="muted small">Re-scores every clip with the current rules. Channels you set yourself are never changed.</span></div>
+        <div id="chForms" class="grid chgrid"></div>
+      </div>
+      <form id="setForm" class="card">
+        <h2>Default clip settings</h2>
+        <div class="row">
+          <label>Top N <input name="top" type="number" min="1" max="20"></label>
+          <label>Seconds before <input name="before" type="number" min="0" max="120"></label>
+          <label>Seconds after <input name="after" type="number" min="1" max="120"></label>
+          <label>Gap (s) <input name="gap" type="number" min="10" max="3600"></label>
+        </div>
+        <label>Clips folder <input name="clips_dir"></label>
+        <p class="muted small" id="dataDir"></p>
+        <div class="row end"><span id="setMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <form id="lenForm" class="card">
+        <h2>Clip length</h2>
+        <p class="small muted">Smart: finds the main moment (loudness peak, picture change, excited speech, chat rise) in the
+          40 s before the chat spike, starts a few seconds before it and ends when the reaction is over, never mid-word.
+          Fixed: the old rule (seconds before / after the spike, from "Default clip settings" and "Live mode").</p>
+        <div class="row">
+          <label>Mode <select name="clip_len_mode"><option value="smart">Smart</option><option value="fixed">Fixed (old rule)</option></select></label>
+          <label>Minimum (s) <input name="clip_min" type="number" step="1"></label>
+          <label>Maximum (s) <input name="clip_max" type="number" step="1"></label>
+          <label>Start before main moment (s) <input name="clip_lead" type="number" step="0.5"></label>
+          <label>Tail after the end (s) <input name="clip_tail" type="number" step="0.5"></label>
+        </div>
+        <div class="row">
+          <label>Search before the spike (s) <input name="clip_search_before" type="number" step="1"></label>
+          <label>Room after the spike (s) <input name="clip_search_after" type="number" step="1"></label>
+          <label>Live safety wait (s) <input name="clip_live_safety" type="number" step="1"></label>
+          <label class="inline"><input name="clip_use_speech" type="checkbox"> Use speech (whisper) for clean cuts</label>
+          <label class="inline" title="When the main moment is later than 3 s into the clip, the setup is cut to about 1.5 s (up to 3 s to reach the minimum length)."><input name="clip_payoff_first" type="checkbox"> Payoff first (moment within 3 s)</label>
+          <label class="inline" title="If a frame in the last 3 s looks like the opening, the clip ends there so it loops. Never cuts the payoff, speech or below the minimum."><input name="clip_loop_end" type="checkbox"> Loop ending where it fits</label>
+        </div>
+        <p class="small muted">Live clips appear about 40-60 s after the event (the recording must reach the end of the reaction).
+          Using speech adds about 20-40 s per clip on a slow PC.</p>
+        <div class="row end"><span id="lenMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <form id="layoutForm" class="card">
+        <h2>Clip layout (live and VOD clips)</h2>
+        <div class="row">
+          <label>Layout <select name="layout">
+            <option value="split">Split: facecam on top, gameplay below</option>
+            <option value="blur">Blurred: whole gameplay over a blurred background</option>
+            <option value="centre">Centre crop (the old look)</option></select></label>
+          <p class="small muted">Split is 40/60: facecam 1080x768 on top, gameplay 1080x1152 below (fills, cropped at the focus, never stretched).<input name="split_top_pct" type="hidden"></p>
+          <label>Gameplay part <select name="gameplay">
+            <option value="crop">Centre crop (fills the space)</option>
+            <option value="blur">Full width over blur (keeps the HUD)</option></select></label>
+          <label>Hook position (Split) <select name="hook_pos">
+            <option value="divider">On the divider line (covers no gameplay)</option>
+            <option value="facecam_top">Top of the facecam</option></select></label>
+        </div>
+        <p class="muted small">Split needs a facecam box for each streamer (Streamers page, "Facecam box" button). A streamer without one gets the Blurred layout, and the clip says so. Nothing is ever stretched. The lower-middle area is kept free for captions (later stage).</p>
+        <div class="row end"><span id="layoutMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <form id="capForm" class="card">
+        <h2>Captions (whisper.cpp, on this PC)</h2>
+        <p id="capTools" class="muted small"></p>
+        <label>Speech model for Hindi, Telugu and other languages (default; each streamer can choose its own)
+          <select name="caption_model"><option value="base">base (148 MB, light, weaker on Hindi; Telugu weak)</option>
+          <option value="small">small (488 MB, better, about 1 GB RAM while running)</option>
+          <option value="medium">medium (1.5 GB download, strong PC only)</option>
+          <option value="large-v3-turbo">large-v3-turbo (1.6 GB download, strong PC only)</option></select></label>
+        <p class="muted small">Per streamer (Streamers page): Caption output = Original script, Roman letters (Hinglish style),
+          or English translation (whisper translate mode: shown as short phrases timed to the speech, NOT word by word;
+          the original and the English transcript are both saved next to the clip; titles, hashtags and hooks use the
+          English text). Honest: Hindi is OK on small, Telugu is much weaker on small models, Hinglish is hardest.</p>
+        <label class="check"><input type="checkbox" name="caption_auto"> Add captions automatically to every new clip: live clips, VOD clips, Cut top N and new hook versions (makes a second copy; the clip without captions is kept)</label>
+        <div class="row">
+          <label class="grow">Caption engine <select name="caption_engine"></select></label>
+          <label class="grow">Look (v2) <select name="caption_effect"></select></label>
+          <label>Font <select name="caption_font"></select></label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="caption_backfill"> Caption older clips without captions when the PC is idle (one at a time, newest first)</label>
+          <label>after idle minutes <input name="caption_backfill_idle_min" type="number" min="1" max="240"></label>
+        </div>
+        <p id="capBackfill" class="small muted"></p>
+        <p class="muted small">Clips in a channel use that channel's caption look (Settings, Channels). These are for Unsorted clips.
+          "Classic" is the first version, kept so you can switch back.</p>
+        <div class="row">
+          <label>Words at a time (1-4) <input name="caption_words" type="number" min="1" max="4"></label>
+          <label>Font size (px) <input name="caption_size" type="number" min="40" max="140"></label>
+          <label>Text colour <input name="caption_color" type="color"></label>
+          <label>Key word colour <input name="caption_highlight" type="color"></label>
+          <label>Outline colour <input name="caption_outline" type="color"></label>
+          <label>Skip if free RAM below (MB) <input name="caption_min_free_mb" type="number" min="300" max="4000"></label>
+        </div>
+        <p class="muted small">Captions sit in the lower-middle (y 1300-1600 of 1920), below the facecam and the hook. Caption language is set per streamer on the Streamers page. Only the English model is downloaded.</p>
+        <div class="row end"><span id="capMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <form id="hookForm" class="card">
+        <h2>Hooks (first 3 seconds)</h2>
+        <p class="muted small">Every clip gets up to 3 hook options in its channel's style, each backed by a real signal (chat words, chat
+          strength, transcript, calm footage, game, timing). Options without support are dropped; the best one is shown for 3 s.
+          A channel set to "No hook" shows none. Nothing is claimed that the signals do not show.</p>
+        <div class="row">
+          <label class="grow">Hook engine <select name="hook_engine"><option value="v2">v2: grounded options per channel, placed off the gameplay</option>
+            <option value="classic">Classic (the first version)</option></select></label>
+          <label class="check"><input type="checkbox" name="hook_cold_open"> Cold open (off by default): if the loudest moment is more than 8 s in, show 2 s of it first</label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="hook_sfx"> Sound cue at the hook (from your folder; skipped if empty)</label>
+          <label class="grow">Sound-effect folder (royalty-free sounds you own; a channel's own folder wins) <input name="sfx_dir" placeholder="empty = no sound cue"></label>
+          <label>Volume (dB) <input name="sfx_volume_db" type="number" min="-30" max="0"></label>
+        </div>
+        <div class="row end"><span id="hookMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <div id="wordCard" class="card">
+        <h2>Word lists for other languages (Hindi / Hinglish)</h2>
+        <p class="small muted">Used by the channel score and the hook grounding, in chat and in the transcript. Words separated by
+          spaces (use _ inside a phrase). These are starting guesses written by an AI: please improve them.</p>
+        <div id="wordLists"></div>
+        <div class="row end"><span id="wordMsg" class="msg"></span><button id="wordSave" class="btn primary" type="button">Save lists</button></div>
+      </div>
+      <div id="hookLibCard" class="card">
+        <div class="row between"><h2>Hook library</h2>
+          <span class="row tight nomargin"><label class="inline small" title="Your 2026 list (themes list-curiosity, list-payoff, list-stakes, list-reaction, list-chat, list-save, list-cinematic, list-comments). Off = Hooks v3 again."><input id="hlListOn" type="checkbox"> Use my hook list (2026)</label>
+          <label class="inline small"><input id="hlOn" type="checkbox"> Use the library</label></span></div>
+        <p class="small"><b>Hook list 2026:</b> the transcript's real best line goes first, then your list (one hook per category, strongest signal first).
+          New signals: [payoff] detected crash, fail, reveal or big picture change; [fail] a fail; [chat4] chat at 4x or more; [debate] a right/wrong, fair or "would you" question.
+          A Comments hook always gets the matching comment prompt in the caption. The old hooks are switched off, not deleted (pick their theme in "Show theme" to see them).</p>
+        <p class="small muted">A hook is offered ONLY when its signal is really in the clip: [any] always (lowest priority),
+          [chat] chat spike, [laugh] laugh words/emotes or laughter, [loud] loudest moment clearly above normal, [calm] low chat
+          and quiet, [tip] tip/secret/trick/theory words in the transcript, [speech] enough talking. {name} = the streamer's
+          display name, {game} = the short game name (a hook that says GTA 6 is only used when the game IS GTA 6). 3 options per clip from the streamer's theme + the clip's channel (ch1 Cinematics, ch3 Secrets,
+          general for the rest; hinglish for Hindi/Hinglish streamers). The themes are your guesses: edit them.</p>
+        <div class="row">
+          <label>Show theme <select id="hlGrp"></select></label>
+          <label>Not the same hook for a streamer for (days) <input id="hlDays" type="number" step="0.5" style="width:6em"></label>
+          <label>"Loud" means at least (dB above normal) <input id="hlLoud" type="number" step="1" style="width:6em"></label>
+          <button id="hlSaveSet" class="btn small" type="button">Save</button>
+        </div>
+        <div class="row"><label class="grow">Theme description <input id="hlTheme" maxlength="80"></label>
+          <label class="inline small"><input id="hlThemeOn" type="checkbox"> theme on</label>
+          <button id="hlThemeSave" class="btn small" type="button">Save theme</button></div>
+        <div id="hlList"></div>
+        <div class="row"><label class="grow">New hook <input id="hlNewText" maxlength="48" placeholder="e.g. {name} DID NOT SEE THAT"></label>
+          <label>Signal <select id="hlNewSig"></select></label>
+          <label>Theme <input id="hlNewGrp" maxlength="40" style="width:9em" placeholder="streamer or ch1"></label>
+          <button id="hlAdd" class="btn small primary" type="button">Add hook</button></div>
+        <p id="hlMsg" class="msg"></p>
+      </div>
+      <form id="liveSetForm" class="card">
+        <h2>Live mode</h2>
+        <div class="row">
+          <label>Streamers at once (0 = Unlimited) <input name="live_max" type="number" min="0" max="1000"></label>
+          <label class="grow">Quality (first available wins) <input name="live_quality"></label>
+          <label>Part length (min) <input name="live_part_min" type="number" min="5" max="120"></label>
+          <label>Stop below free disk (GB) <input name="live_min_free_gb" type="number" min="2" max="2000"></label>
+        </div>
+        <div class="row">
+          <label>Spike: times normal <input name="live_threshold" type="number" step="0.1" min="1.5" max="20"></label>
+          <label>Spike: min messages / 10 s <input name="live_min_msgs" type="number" min="3" max="5000"></label>
+          <label>Min gap between clips (s) <input name="live_gap" type="number" min="20" max="3600"></label>
+          <label>Cut after event (s) <input name="live_delay" type="number" min="5" max="120"></label>
+        </div>
+        <div class="row">
+          <label>Seconds before spike <input name="live_before" type="number" min="0" max="120"></label>
+          <label>Seconds after spike <input name="live_after" type="number" min="1" max="120"></label>
+          <label>Delete recordings older than (days, 0 = never) <input name="live_retention_days" type="number" min="0" max="365"></label>
+        </div>
+        <label>Recordings folder <input name="rec_dir"></label>
+        <p class="muted small">Tip: keep recordings outside OneDrive, or OneDrive will try to upload many GB. Raise "Streamers at once" only after testing your PC.</p>
+        <div class="row end"><span id="liveSetMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <form id="hwForm" class="card">
+        <h2>Hardware and limits</h2>
+        <p id="hwInfo" class="small"></p>
+        <div class="row">
+          <label>Max live recordings at once (0 = Unlimited) <input name="live_max" type="number" min="0" max="1000" style="width:7em"></label>
+          <label>Jobs at the same time (clip / caption / ffmpeg) <input name="jobs_parallel" type="number" min="1" max="32" style="width:6em"></label>
+          <label>Threads per ffmpeg <input name="ffmpeg_threads" type="number" min="1" max="64" style="width:6em"></label>
+        </div>
+        <div class="row">
+          <label>Pause NEW recordings below free RAM (MB) <input name="pause_ram_mb" type="number" min="100" style="width:7em"></label>
+          <label>... or above CPU % (1 min) <input name="pause_cpu_pct" type="number" min="50" max="100" style="width:6em"></label>
+          <label>Your internet speed (Mbit/s, 0 = unknown) <input name="connection_mbps" type="number" min="0" style="width:7em"></label>
+          <label>Live clips waiting before the weakest are dropped <input name="queue_max_live" type="number" min="3" style="width:6em"></label>
+        </div>
+        <p class="warn-text small">Unlimited (0) can overload a weak computer: recordings use disk (about 3.6 GB per hour per
+          1080p60 stream) and internet (about 6-8 Mbit/s each). When the PC struggles (low RAM, CPU maxed, disk nearly full,
+          internet too slow) NEW recordings are paused with a warning; running recordings are never stopped and nothing is
+          ever deleted. Recording never waits for the clip queue.</p>
+        <div class="row end"><span id="hwMsg" class="msg"></span><button class="btn primary">Save</button></div>
+      </form>
+      <div id="updCard" class="card">
+        <h2>Updates</h2>
+        <p class="small muted">New versions come from the private GitHub copy (code only). Before an update: your database is
+          backed up, the new version is tested on a COPY of your data, and if anything fails the old version comes back.
+          Your data folder (password, streamers, clips, recordings) is never changed by an update. Restart after updating.</p>
+        <p id="updInfo" class="small"></p>
+        <div class="row end"><span id="updMsg" class="msg"></span><button id="updCheck" class="btn" type="button">Check for updates</button>
+          <button id="updApply" class="btn primary hidden" type="button">Apply update...</button></div>
+      </div>
+      <div id="doctorCard" class="card">
+        <div class="row between"><h2>Tools check</h2><button id="doctorBtn" class="btn small" type="button">Check again</button></div>
+        <p class="small muted">Shows which programs, packages and models this PC has. Nothing is installed automatically.</p>
+        <div id="doctorList"></div>
+      </div>
+      <div id="startupCard" class="card">
+        <h2>Start with Windows</h2>
+        <p class="small">If you turn this on, the studio puts <b>one shortcut</b> named "AI Clipping Studio" in your
+          Windows <b>Startup folder</b>. When you log in to Windows, that shortcut runs <code>start_studio.bat</code>
+          (the same file you double-click now), with the window minimized. Then Auto mode and any streamers that were
+          on carry on by themselves. Nothing else is changed: no Task Scheduler, no registry, no services.</p>
+        <p class="small muted">To undo it: press "Remove shortcut" here, or delete the shortcut from the folder below
+          (press Win+R, type <code>shell:startup</code>, Enter). You still log in to the studio with your password;
+          recording and Auto mode run even before you log in.</p>
+        <p id="startupInfo" class="small"></p>
+        <div class="row end"><span id="startupMsg" class="msg"></span>
+          <button id="startupBtn" class="btn primary" type="button">Create startup shortcut</button></div>
+      </div>
+      <form id="pwForm" class="card">
+        <h2>Change password</h2>
+        <div class="row">
+          <label class="grow">Current password <input name="old" type="password" autocomplete="current-password"></label>
+          <label class="grow">New password <input name="password" type="password" autocomplete="new-password"></label>
+          <label class="grow">New password again <input name="confirm" type="password" autocomplete="new-password"></label>
+        </div>
+        <div class="row end"><span id="pwMsg" class="msg"></span><button class="btn primary">Change password</button></div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<!-- Confirm dialog -->
+<div id="modal" class="modal hidden">
+  <div class="card modal-card">
+    <p id="modalText"></p>
+    <div class="row end"><button id="modalNo" class="btn ghost">Cancel</button><button id="modalYes" class="btn danger">Yes</button></div>
+  </div>
+</div>
+<!-- Facecam box editor -->
+<div id="faceModal" class="modal hidden">
+  <div class="card face-card">
+    <div class="row between"><h2 id="faceTitle">Facecam box</h2><button id="faceClose" class="btn ghost small" type="button">Close</button></div>
+    <p class="muted small">1. Get a frame. 2. Drag a box around the streamer's camera (drag inside the box to move it). 3. Save.</p>
+    <div class="row">
+      <label>Frame from <select id="faceSrc">
+        <option value="recording">Newest recording on this PC</option>
+        <option value="live">Live stream now</option>
+        <option value="vod">Past VOD</option></select></label>
+      <label class="grow vodonly hidden">VOD link <input id="faceVod" placeholder="https://www.twitch.tv/videos/1234567890"></label>
+      <label class="vodonly hidden">Time <input id="faceT" placeholder="0:30:00"></label>
+      <button id="faceGrab" class="btn" type="button">Get frame</button>
+    </div>
+    <p id="faceStatus" class="small muted"></p>
+    <div class="face-work">
+      <div class="face-canvas-wrap"><canvas id="faceCanvas" width="640" height="360"></canvas></div>
+      <div class="face-side"><span class="muted small">Preview (1080x1920)</span><canvas id="facePrev" width="216" height="384"></canvas></div>
+    </div>
+    <div class="row between">
+      <label class="check"><input type="checkbox" id="faceKeep" checked> Keep panel shape (no blurred side strips)</label>
+      <div class="row end"><span id="faceMsg" class="small"></span><button id="faceDel" class="btn danger small" type="button">Remove box</button><button id="faceSave" class="btn primary" type="button">Save box</button></div>
+    </div>
+  </div>
+</div>
+<!-- Publishing sheet: export -->
+<div id="sheetModal" class="modal hidden">
+  <div class="card sheet-card">
+    <div class="row between"><h2>Export publishing sheet</h2><button class="btn ghost small sheetClose" type="button">Close</button></div>
+    <p class="small muted">Writes one text file with every clip's ID, streamer, game, time, source link, length, full transcript,
+      top 10 chat words, x normal and current title/hashtags. Paste it into Claude chat, then paste the answer back with "Paste results".</p>
+    <div class="row">
+      <label class="check"><input type="radio" name="sheetMode" value="review" checked> All clips that need review</label>
+      <label class="check"><input type="radio" name="sheetMode" value="date"> Clips from this date</label>
+      <input type="date" id="sheetDay">
+      <button id="sheetMake" class="btn primary" type="button">Make sheet</button>
+    </div>
+    <p id="sheetInfo" class="small"></p>
+    <textarea id="sheetText" class="sheet-text" readonly placeholder="The sheet appears here."></textarea>
+    <div class="row end"><a id="sheetDl" class="btn hidden" download>Download .txt</a><button id="sheetCopy" class="btn" type="button">Copy all</button></div>
+  </div>
+</div>
+<!-- Publishing sheet: paste results back -->
+<div id="pasteModal" class="modal hidden">
+  <div class="card sheet-card">
+    <div class="row between"><h2>Paste results</h2><button class="btn ghost small pasteClose" type="button">Close</button></div>
+    <p class="small muted">Paste Claude's answer. Format, one block per clip:<br>
+      <code>=== CLIP 12 ===</code> &nbsp; <code>TITLE: ...</code> &nbsp; <code>DESCRIPTION: ...</code> &nbsp; <code>HASHTAGS: #a #b</code><br>
+      Press "Check" first: nothing is saved until you see the changes and press "Save these changes". Files are renamed to match the new titles (never overwritten).</p>
+    <textarea id="pasteText" class="sheet-text" placeholder="=== CLIP 12 ===&#10;TITLE: ...&#10;DESCRIPTION: ...&#10;HASHTAGS: #streamer #game"></textarea>
+    <div class="row end"><span id="pasteMsg" class="small"></span><button id="pasteCheck" class="btn" type="button">Check</button>
+      <button id="pasteSave" class="btn primary" type="button" disabled>Save these changes</button></div>
+    <div id="pastePreview"></div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+</body>
+</html>

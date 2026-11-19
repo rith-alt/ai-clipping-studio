@@ -1,0 +1,20 @@
+# AI Clipping Studio
+
+A local, free clipping studio for Twitch streamers and YouTube creators who gave you permission. It records streams,
+finds moments (chat spikes, or sound and picture when there is no chat), cuts vertical 9:16 clips with smart length,
+hooks, captions (also Hindi/Telugu and English translation), layouts per streamer, post packs and a review queue.
+Nothing is ever posted automatically: every clip stays "Needs review" until you approve it and post it by hand.
+
+- Setup: see `SETUP_FOR_FRIEND.md`. Start with `start_studio.bat`. Settings -> Tools check lists anything missing.
+- Updates: `update.bat` (or Settings -> Updates). Publishing a new version (owner only): `publish.bat`.
+- Your data (database, password, streamer list, clips, recordings, chat files) stays in your data folder on your PC
+  (`%USERPROFILE%\ClipStudio\data` and `...\clips` on a new install) and is never part of the code or an update.
+
+## Permission and YouTube
+Only clip streamers/creators who gave you permission, and keep the proof in their note (Streamers page).
+YouTube's terms limit downloading videos without permission. The studio never gets around blocks, logins, age checks
+or DRM. If a YouTube download is blocked, ask the creator for the video file and use "Video file" instead.
+YouTube chat is not read (it would need the official YouTube Data API with your own key).
+
+## Licences
+See `THIRD_PARTY_NOTICES.md` (OpenShorts MIT code, OFL fonts incl. Noto Sans, and the tools the studio calls).

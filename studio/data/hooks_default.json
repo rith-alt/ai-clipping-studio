@@ -1,0 +1,27 @@
+{
+ "note": "Default hook library (your guesses from the plan). Copied into the database once; edit it in Settings -> Hooks. Signals: any, chat, laugh, loud, calm, tip, speech. {name} = streamer display name.",
+ "themes": {
+  "xqc": "chaotic reactions",
+  "ishowspeed": "hype and loud",
+  "jynxzi": "competitive and clutch",
+  "valkyrae": "chill and funny",
+  "cinna": "chatty and playful",
+  "lacy": "upbeat and playful",
+  "ch1": "Channel 1 Cinematics (any streamer)",
+  "ch3": "Channel 3 Secrets (any streamer)",
+  "general": "General funny (any streamer)",
+  "hinglish": "Hinglish (streamers set to Hindi or Hinglish; written by an AI that may get slang wrong)"
+ },
+ "hooks": {
+  "xqc": ["COULD NOT HANDLE THIS {name} [loud]", "CHAOS MODE: ON [chat]", "CHAT WENT INSTANTLY CRAZY [chat]", "WAIT FOR THE REACTION [loud]", "THIS GOT OUT OF HAND [chat]", "{name} DID NOT EXPECT THAT [any]", "PURE CHAOS IN GTA 6 [chat]", "THE VOLUME JUST SPIKED [loud]", "CHAT CAN'T STOP TYPING [chat]", "NO WAY THIS JUST HAPPENED [any]", "THIS ESCALATED FAST [chat]", "EVERYONE LOST IT HERE [laugh]"],
+  "ishowspeed": ["{name} IS LOSING IT [loud]", "THE SCREAM THOUGH [loud]", "HYPE LEVEL: MAXIMUM [chat]", "THAT REACTION WAS LOUD [loud]", "WATCH THE ENERGY [loud]", "THE WHOLE CHAT EXPLODED [chat]", "{name} WENT WILD [loud]", "TURN YOUR SOUND ON [loud]", "ABSOLUTE HYPE MOMENT [chat]", "CHAT IS GOING CRAZY [chat]", "HE YELLED, CHAT LAUGHED [laugh]", "THIS GOT LOUD FAST [loud]"],
+  "jynxzi": ["CLUTCH MOMENT IN GTA 6 [chat]", "ONE MOVE CHANGED IT [any]", "THE PLAY NOBODY EXPECTED [any]", "WATCH THIS TIMING [any]", "CHAT EXPLODED AFTER THIS [chat]", "{name} GOES ALL IN [any]", "TENSE MOMENT [any]", "THIS COULD'VE GONE WRONG [any]", "THE REACTION SAYS IT ALL [loud]", "PEAK INTENSITY [loud]", "HEART RATE: UP [loud]", "CHAT WAS WATCHING CLOSELY [chat]"],
+  "valkyrae": ["THIS WAS TOO FUNNY [laugh]", "{name} CAN'T STOP LAUGHING [laugh]", "COZY START, WILD ENDING [any]", "NOT WHAT {name} EXPECTED [any]", "CHAT WAS LAUGHING TOO [laugh]", "SMALL MOMENT, BIG LAUGH [laugh]", "THE VIBES WERE PERFECT [calm]", "WAIT FOR THE PUNCHLINE [any]", "AN ACCIDENT IN GTA 6 [any]", "THE TIMING THOUGH [any]", "THE COMMENTARY IS GOLD [speech]", "CHAT LOVED THIS ONE [chat]"],
+  "cinna": ["THE COMMENTARY MAKES IT [speech]", "CHAT HAD OPINIONS [chat]", "{name} HAS A THEORY [tip]", "THIS DID NOT GO AS PLANNED [any]", "THE LAUGH SAYS IT ALL [laugh]", "THE CHAT KNEW IT [chat]", "UNEXPECTED PLOT TWIST [any]", "PLAYFUL CHAOS [chat]", "WAIT, WHAT?! [any]", "A TINY MISTAKE, A HUGE REACTION [loud]", "STORYTIME IN GTA 6 [speech]", "WATCH WHAT HAPPENS NEXT [any]"],
+  "lacy": ["{name} WAS NOT READY [any]", "FULL ENERGY MOMENT [loud]", "CHAT CAN'T BELIEVE IT [chat]", "WHEN IT ALL GOES WRONG [any]", "A BIG REACTION [loud]", "GOOD VIBES, BAD IDEA [any]", "THEN THIS HAPPENED [any]", "THE LAUGHTER STARTS HERE [laugh]", "GTA 6 SURPRISED {name} [any]", "THIS CAME OUT OF NOWHERE [any]", "CHAT WENT WILD [chat]", "WATCH TILL THE END [any]"],
+  "ch1": ["LOOK AT THIS DETAIL [calm]", "GTA 6 LOOKS UNREAL HERE [calm]", "THE LIGHTING THOUGH [calm]", "A QUIET MOMENT IN GTA 6 [calm]", "THIS VIEW IS INSANE [calm]", "SOUND ON FOR THIS [calm]", "THE ATMOSPHERE IS WILD [calm]", "JUST LOOK AT THE CITY [calm]", "A PERFECT SHOT [calm]", "SMALL DETAILS, BIG WORLD [calm]"],
+  "ch3": ["MOST PLAYERS MISS THIS [tip]", "DID YOU KNOW THIS? [tip]", "A HIDDEN DETAIL IN GTA 6 [tip]", "THIS TRICK IS USEFUL [tip]", "REMEMBER THIS TIP [tip]", "A THEORY WORTH HEARING [tip]", "HERE'S HOW IT WORKS [tip]", "THE SECRET IS RIGHT HERE [tip]", "A DETAIL YOU MIGHT'VE MISSED [tip]", "WATCH WHAT HAPPENS NEXT [any]"],
+  "general": ["WAIT FOR IT [any]", "THE LAST SECOND THOUGH [any]", "THIS WENT WRONG FAST [any]", "CHAT SAW IT COMING [chat]", "THAT DID NOT GO WELL [any]", "TRUST ME, WATCH THIS [any]", "AND THEN THIS HAPPENED [any]", "THE REACTION IS EVERYTHING [loud]"],
+  "hinglish": ["BHAI YE KYA HUA [any]", "ISKI REACTION DEKHO [loud]", "PURA CHAOS HO GAYA [any]", "YE TO SOCHA NAHI THA [any]", "KISI NE EXPECT NAHI KIYA [any]", "LAST TAK DEKHNA [any]", "SOUND ON KARKE DEKHO [loud]", "HASI ROKNA MUSHKIL [laugh]", "GTA 6 ME YE KYA HO GAYA [any]", "YE TRICK KAAM AAYEGI [tip]", "ISE MISS MAT KARNA [tip]", "YE CHHUPI HUI CHEEZ DEKHO [tip]", "KYA GRAPHICS HAI BHAI [calm]", "ZABARDAST MOMENT [chat]", "DEKHO AAGE KYA HOTA HAI [any]", "SABKO HAIRAN KAR DIYA [any]", "BAS EK GALTI, PURA GAME BADAL GAYA [any]", "AWAAZ ON KARO [loud]"]
+ }
+}

@@ -1,0 +1,35 @@
+# AI Clipping Studio: ONLY code goes into Git. Everything is ignored first, then the code files are allowed back.
+# Your data (database, password, permission ticks, streamer list, clips, recordings, chat files, backups, logs,
+# keys) is never tracked. publish.bat also scans every file for personal data before anything is pushed.
+/*
+!/.gitignore
+!/README.md
+!/SETUP_FOR_FRIEND.md
+!/THIRD_PARTY_NOTICES.md
+!/requirements.txt
+!/start_studio.bat
+!/setup_studio.bat
+!/publish.bat
+!/update.bat
+!/chat-clips-safe.mjs
+!/studio/
+/studio/*
+!/studio/*.py
+!/studio/requirements.txt
+!/studio/static/
+!/studio/fonts/
+!/studio/data/
+/studio/captions_v1_backup.py
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.key
+*.log
+*.exe
+*.mp4
+*.ts
+*.jsonl
+studio_data/
+clips/
+backup_*/
