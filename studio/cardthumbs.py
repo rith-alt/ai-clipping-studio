@@ -128,9 +128,12 @@ def _loop():
                     break
                 cid = _q[0]
             free = psutil.virtual_memory().available
-            if free < MIN_FREE:                  # only when memory is free
+            import loadgate
+            why = loadgate.idle_reason()
+            if free < MIN_FREE or why:           # background extra: only when the PC is idle
                 status["waiting_for_ram"] = True
-                time.sleep(5)
+                status["waiting_why"] = why or "little free memory"
+                time.sleep(15)
                 continue
             status["waiting_for_ram"] = False
             with _lock:

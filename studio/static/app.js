@@ -163,7 +163,7 @@ const SET_EXPLAIN = { "Start with Windows": "Open the studio by itself when you 
   "Live clipping": "When a live stream gets a clip: how excited chat must be, and where recordings are saved.",
   "Captions": "The words on screen that show what the streamer says.",
   "Words for other languages (Hindi / Hinglish)": "Extra words the studio listens for in other languages.",
-  "Channels": "Themes for your posting accounts (for example \"GTA 6 Funny Moments\"): each has its own look, titles and hashtags.",
+  "Channels": "Themes for your posting accounts (for example \"Funny moments\" or \"Highlights\"): each has its own look, titles and hashtags.",
   "Updates": "Get new versions of the studio.", "Headline library": "Your own list of headlines the studio can use.",
   "PC limits": "How much of your PC the studio may use, so it stays smooth.", "Tools check": "Which helper programs this PC has." };
 const SET_HINT = {
@@ -237,6 +237,11 @@ async function loadHome(first) {
   $("#homeNow").textContent = parts.join(" ");
   $("#homeWork").textContent = d.working_on ? `Working on: ${d.working_on}${d.working_progress ? " - " + d.working_progress : ""}${d.waiting ? ` (${d.waiting} more waiting)` : ""}`
     : `${plural(d.new_today, "new clip")} in the last 24 hours.`;
+  if (d.load) {
+    $("#homeLoad").textContent = d.load.text;
+    $("#homeLoad").className = "loadline " + d.load.level;
+    $("#homeLoad").title = `Free memory ${d.load.free_gb} GB${d.load.cpu != null ? `, processor ${d.load.cpu}% (last minute)` : ""}`;
+  }
   $("#homeReviewSub").textContent = d.needs_review ? `${plural(d.needs_review, "clip")} waiting` : "Nothing waiting right now";
   setCount($("#navReviewCount"), d.needs_review);
   $("#homeAttention").innerHTML = d.attention.length ? d.attention.map((a, i) => `<div class="attn ${a.level}">
@@ -1061,7 +1066,7 @@ async function loadChannels() {
     <label>Profile <textarea name="profile" maxlength="400" rows="2">${esc(c.profile)}</textarea></label>
     <label>Tone / style note <textarea name="tone" maxlength="400" rows="2">${esc(c.tone)}</textarea></label>
     <label>Hashtags (always) <input name="hashtags" value="${esc(c.hashtags)}"></label>
-    <label>Hashtags only when the game is GTA 6 <input name="gta_hashtags" value="${esc(c.gta_hashtags)}"></label>
+    <label title="Example: #gta6 #gtavi, used only when the clip\'s game really is GTA 6">Extra hashtags for one game only (optional) <input name="gta_hashtags" value="${esc(c.gta_hashtags)}"></label>
     <label>Look <select name="look">${opt(d.looks, c.look || "viral")}</select></label>
     <p class="muted small">Viral uses its own fixed look (layout, headline, captions, short titles). The settings below are used when the look is Classic.</p>
     <label>Title style <select name="title_style">${opt(d.title_styles, c.title_style)}</select></label>

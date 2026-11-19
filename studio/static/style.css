@@ -334,3 +334,8 @@ label.check, label.inline { flex-wrap: wrap; }
 .w10 { width: 10em; }
 details.how { margin: 0 0 10px; } details.how > summary { cursor: pointer; color: #a5a5c0; font-size: 13.5px; margin-bottom: 6px; }
 abbr[title] { text-decoration: underline dotted; cursor: help; }
+
+.loadline { margin: 8px 0 0; font-size: 14px; padding-left: 18px; position: relative; color: var(--muted); }
+.loadline::before { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #666; }
+.loadline.free::before { background: var(--green); } .loadline.working::before { background: var(--blue); }
+.loadline.busy { color: #fcd34d; } .loadline.busy::before { background: var(--amber); }

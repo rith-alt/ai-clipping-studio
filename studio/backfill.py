@@ -93,6 +93,11 @@ class Backfill:
         if free < (cap["caption_min_free_mb"] + 200) * 1e6:
             self.status = f"Waiting: only {free / 1e6:.0f} MB RAM free. {todo} older clip(s) have no captions."
             return
+        import loadgate
+        why = loadgate.idle_reason(self.worker)
+        if why:
+            self.status = f"Waiting for an idle PC ({why}). {todo} older clip(s) have no captions."
+            return
         cpu = self.cpu_ref.get("value")
         if cpu is not None and cpu > 60:
             self.status = f"Waiting: CPU busy ({cpu:.0f}%). {todo} older clip(s) have no captions."

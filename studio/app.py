@@ -49,6 +49,7 @@ import postworthy  # noqa: E402
 import hooklib  # noqa: E402
 import approved  # noqa: E402
 import layoutprof  # noqa: E402
+import loadgate  # noqa: E402
 import sources  # noqa: E402
 import hwprofile  # noqa: E402
 import store  # noqa: E402
@@ -1757,6 +1758,7 @@ def home_summary():
               auto_live=auto_live, auto_past=auto_past, needs_review=len(queue), new_today=new_today,
               working_on=(cur or {}).get("title"), working_progress=(cur or {}).get("progress"),
               waiting=worker.queued_count(), attention=att, online=recovery.NET.online,
+              load=loadgate.status(worker),
               welcome_done=bool(store.get_setting("welcome_done", False)))
 
 

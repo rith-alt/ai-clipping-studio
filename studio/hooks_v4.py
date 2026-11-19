@@ -29,9 +29,9 @@ LIST_2026 = [
     ("list-curiosity", "any", "WAIT, WHAT?!"),
     ("list-curiosity", "any", "NOBODY SAW THIS COMING"),
     ("list-curiosity", "any", "DID THAT JUST HAPPEN?"),
-    ("list-payoff", "payoff", "THIS SHOULDN’T BE POSSIBLE IN GTA 6"),
-    ("list-payoff", "payoff", "NOBODY EXPECTED THIS IN GTA 6"),
-    ("list-payoff", "payoff", "THE CRAZIEST GTA 6 MOMENT YET"),
+    ("list-payoff", "payoff", "THIS SHOULDN’T BE POSSIBLE IN {game}"),
+    ("list-payoff", "payoff", "NOBODY EXPECTED THIS IN {game}"),
+    ("list-payoff", "payoff", "THE CRAZIEST {game} MOMENT YET"),
     ("list-stakes", "fail", "{name} ALMOST LOST IT ALL"),
     ("list-stakes", "fail", "ONE MISTAKE CHANGED EVERYTHING"),
     ("list-stakes", "fail", "THIS WENT WRONG INSTANTLY"),
@@ -44,16 +44,16 @@ LIST_2026 = [
     ("list-chat", "chat4", "CHAT WENT INSTANTLY CRAZY"),
     ("list-save", "tip", "SAVE THIS FOR YOUR PLAYTHROUGH"),
     ("list-save", "tip", "MOST PLAYERS MISS THIS"),
-    ("list-save", "tip", "THIS GTA 6 TRICK WORKS"),
+    ("list-save", "tip", "THIS {game} TRICK WORKS"),
     ("list-save", "tip", "A DETAIL YOU MISSED"),
     ("list-cinematic", "calm", "THE DETAIL IN THIS IS INSANE"),
-    ("list-cinematic", "calm", "GTA 6 LOOKS UNREAL HERE"),
-    ("list-comments", "any", "WOULD YOU DO THIS IN GTA 6?"),
+    ("list-cinematic", "calm", "{game} LOOKS UNREAL HERE"),
+    ("list-comments", "any", "WOULD YOU DO THIS?"),
     ("list-comments", "debate", "RIGHT OR WRONG?"),
 ]
 THEMES = {"list-curiosity": "Curiosity", "list-payoff": "Payoff", "list-stakes": "Stakes", "list-reaction": "Reaction",
           "list-chat": "Chat", "list-save": "Save", "list-cinematic": "Cinematic", "list-comments": "Comments"}
-PROMPTS = {"WOULD YOU DO THIS IN GTA 6?": "Would you do this in GTA 6? Yes or no 👇",
+PROMPTS = {"WOULD YOU DO THIS?": "Would you do this? Yes or no 👇",
            "RIGHT OR WRONG?": "Right or wrong? Tell us why 👇"}
 # strongest evidence first; [any] hooks last
 SIGNAL_RANK = {"payoff": 0, "fail": 1, "loud": 2, "laugh": 2, "chat4": 3, "tip": 3, "debate": 3, "calm": 4, "any": 9}
@@ -86,6 +86,24 @@ def seed():
     print(f"[hooks] hook list 2026 added; {old} old library hooks switched off (kept)")
 
 
+GENERAL_V1 = [("THIS SHOULDN’T BE POSSIBLE IN GTA 6", "THIS SHOULDN’T BE POSSIBLE IN {game}"),
+              ("NOBODY EXPECTED THIS IN GTA 6", "NOBODY EXPECTED THIS IN {game}"),
+              ("THE CRAZIEST GTA 6 MOMENT YET", "THE CRAZIEST {game} MOMENT YET"),
+              ("THIS GTA 6 TRICK WORKS", "THIS {game} TRICK WORKS"), ("GTA 6 LOOKS UNREAL HERE", "{game} LOOKS UNREAL HERE"),
+              ("WOULD YOU DO THIS IN GTA 6?", "WOULD YOU DO THIS?")]
+
+
+def generalise():
+    """Once: the hook list's GTA 6 lines name whatever game is really played (GTA 6 stays one example)."""
+    with store.connect() as con:
+        if con.execute("SELECT value FROM settings WHERE key='hooks_general_v1'").fetchone():
+            return
+        for old, new in GENERAL_V1:
+            if not con.execute("SELECT 1 FROM hook_library WHERE text=?", (new,)).fetchone():
+                con.execute("UPDATE hook_library SET text=? WHERE text=? AND grp LIKE 'list-%'", (new, old))
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('hooks_general_v1', 'true')")
+
+
 _ready = False
 
 
@@ -93,6 +111,7 @@ def ready():
     global _ready
     if not _ready:
         seed()
+        generalise()
         _ready = True
 
 
@@ -135,7 +154,10 @@ def options(sig, channel_id=None, streamer=None, n=3):
     import viral
     ev = hooklib.evidence(sig)
     name = hooks_v2.clean(sig.get("display") or streamer or sig.get("streamer") or "")
-    game = hooks_v2.short_game(sig.get("game") or "")
+    import contentkind
+    kind = contentkind.detect(sig.get("game"), store.streamer_content_type(streamer or sig.get("streamer") or ""),
+                              sig.get("transcript"))
+    game = hooks_v2.short_game(contentkind.game_of(sig.get("game"), kind))   # only a real game, else ""
     is_gta6 = bool(re.search(r"GRAND THEFT AUTO VI\b|GTA ?(6|VI)\b", (sig.get("game") or "").upper()))
     gp = sig.get("gameplay") or {}
     mot = sig.get("motion")
@@ -159,6 +181,8 @@ def options(sig, channel_id=None, streamer=None, n=3):
             continue                                     # "{name} can't stop laughing": the streamer must laugh, not chat
         if channel_id == 1 and r["grp"] not in CINEMATICS_OK:
             continue                                     # Cinematics: calm / curiosity / comments / payoff only
+        if kind != "gaming" and re.search(r"PLAYTHROUGH|PLAYERS|\{game\}", r["text"]):
+            continue                                     # game-only hooks never on talk / IRL / sports / music...
         text = _fill(r["text"], name, game)
         if not text or text in used or len(text) > MAX_CHARS:
             continue

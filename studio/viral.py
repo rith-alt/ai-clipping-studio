@@ -263,18 +263,20 @@ def title_options(f, hook=""):
 
 
 def hashtags(f, ch=None, mood=None):
-    """3-5 hashtags: streamer, game (GTA tags only when the category really is GTA 6), mood, channel tags."""
+    """3-5 hashtags: streamer, kind of content / game (game tags only for that real game), mood, channel tags."""
     import publish
+    import contentkind
     tags = [publish.tag(f["streamer"])]
     game = (f.get("game") or "").strip()
-    if publish.is_gta6(game):
-        tags += (ch["gta_hashtags"].split()[:2] if ch and ch.get("gta_hashtags") else ["#gta6", "#gtavi"])
-    elif game:
-        tags.append(publish.tag(game))
+    kind = contentkind.detect(game, store.streamer_content_type(f["streamer"]), f.get("transcript"))
+    if publish.is_gta6(game) and ch and ch.get("gta_hashtags"):
+        tags += ch["gta_hashtags"].split()[:2]      # the channel's own game-only tags (example: GTA 6)
+    else:
+        tags += contentkind.hashtags(kind, game)[:2]
     tags += {"laugh": ["#funny"], "hype": ["#hype"], "shock": ["#reaction"]}.get(mood, [])
     if ch and ch.get("hashtags"):
         tags += ch["hashtags"].split()
-    tags += ["#gaming", "#twitch", "#clips"]
+    tags += ["#twitch", "#clips"]
     seen, out = set(), []
     for t in tags:
         if t and t.lower() not in seen:

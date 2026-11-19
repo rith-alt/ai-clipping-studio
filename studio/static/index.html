@@ -64,6 +64,7 @@
         <div class="card hero">
           <p id="homeNow" class="nowtext"></p>
           <p id="homeWork" class="muted"></p>
+          <p id="homeLoad" class="loadline"></p>
         </div>
         <div class="bigacts">
           <button class="bigbtn primary" data-act="review" type="button"><b>Review new clips</b><span id="homeReviewSub">Watch, approve or reject</span></button>
@@ -391,7 +392,7 @@
         <h2>Channels</h2>
         <p class="muted small">Your three pages. Each clip belongs to ONE channel (or Unsorted). Titles, descriptions,
           hashtags, hooks, captions and layout follow the channel's profile, so the pages do not look like copies.
-          GTA hashtags are only used when the clip's game really is GTA 6. Hook, caption and layout changes apply to clips
+          Game-only hashtags (example: GTA 6) are only used when the clip's game really is that game. Hook, caption and layout changes apply to clips
           and captions made from now on (use "Remake in channel look" in the Library for older clips).</p>
         <div id="chViral" class="row"></div>
         <label class="check"><input type="checkbox" id="chAutoRemake"> Remake automatically in the channel look when the channel is decided after
@@ -524,7 +525,7 @@
         <p class="small muted">A hook is offered ONLY when its signal is really in the clip: [any] always (lowest priority),
           [chat] chat spike, [laugh] laugh words/emotes or laughter, [loud] loudest moment clearly above normal, [calm] low chat
           and quiet, [tip] tip/secret/trick/theory words in the transcript, [speech] enough talking. {name} = the streamer's
-          display name, {game} = the short game name (a hook that says GTA 6 is only used when the game IS GTA 6). 3 options per clip from the streamer's theme + the clip's channel (ch1 Cinematics, ch3 Secrets,
+          display name, {game} = the short game name (a hook that names a game is only used when that game is really played). 3 options per clip from the streamer's theme + the clip's channel (ch1 Highlights, ch3 Best moments,
           general for the rest; hinglish for Hindi/Hinglish streamers). The themes are your guesses: edit them.</p>
         <div class="row">
           <label>Show theme <select id="hlGrp"></select></label>
@@ -570,14 +571,14 @@
         <p id="hwInfo" class="small"></p>
         <div class="row">
           <label>Max live recordings at once (0 = Unlimited) <input name="live_max" type="number" min="0" max="1000" style="width:7em"></label>
-          <label>Jobs at the same time (clip / caption / ffmpeg) <input name="jobs_parallel" type="number" min="1" max="32" style="width:6em"></label>
+          <label title="Clip making and captions always run ONE at a time so the PC stays smooth; this only adds helper threads">Worker threads (heavy work still runs one at a time) <input name="jobs_parallel" type="number" min="1" max="32" style="width:6em"></label>
           <label>Threads per ffmpeg <input name="ffmpeg_threads" type="number" min="1" max="64" style="width:6em"></label>
         </div>
         <div class="row">
           <label>Pause NEW recordings below free RAM (MB) <input name="pause_ram_mb" type="number" min="100" style="width:7em"></label>
           <label>... or above CPU % (1 min) <input name="pause_cpu_pct" type="number" min="50" max="100" style="width:6em"></label>
           <label>Your internet speed (Mbit/s, 0 = unknown) <input name="connection_mbps" type="number" min="0" style="width:7em"></label>
-          <label>Live clips waiting before the weakest are dropped <input name="queue_max_live" type="number" min="3" style="width:6em"></label>
+          <label>Show a notice when this many live clips wait (none are dropped) <input name="queue_max_live" type="number" min="3" style="width:6em"></label>
         </div>
         <p class="warn-text small">Unlimited (0) can overload a weak computer: recordings use disk (about 3.6 GB per hour per
           1080p60 stream) and internet (about 6-8 Mbit/s each). When the PC struggles (low RAM, CPU maxed, disk nearly full,

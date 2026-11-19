@@ -13,6 +13,7 @@ from pathlib import Path
 import psutil
 
 import layout
+import loadgate
 import recovery
 import store
 
@@ -24,6 +25,9 @@ RETRY_KINDS = {"live_clip", "caption", "live_rehook", "cut_one", "cut_top", "fin
 LIGHT_KINDS = {"postpack"}       # small jobs (a few frames + text): run in their own lane, next to the heavy job
 LIGHT_MIN_FREE = 500e6             # the light lane only starts a job while this much RAM is free
 LOW = 5                            # priority of Auto VOD work: live and your own jobs (1) always go first
+BELOW_NORMAL = 0x00004000          # Windows "below normal" priority for clip work: the PC stays smooth,
+                                   # recordings (started elsewhere, normal priority) always go first
+WHISPER_LOCK = threading.Lock()    # never two speech models in memory at once
 MAX_TRIES = 3                      # a job cut off by a crash this many times is not tried again
 CLOSED_MSG = "The app was closed before this job finished."
 BIG_CHAT_MB = 150
@@ -74,6 +78,7 @@ class Worker:
         self.after_clip = []         # called with a clip id after every new clip is registered
         self.deferred = []           # jobs waiting for the internet to come back
         recovery.NET.listeners.append(self._net_back)
+        loadgate.start()
 
     # current / proc: per thread inside a job, else the first running job (for the screen)
     @property
@@ -155,9 +160,22 @@ class Worker:
         """prio 1 = live clips and anything you started; LOW (5) = Auto VOD work, runs only when nothing else waits."""
         if prio != 1:
             params = {**params, "_prio": prio}
+        same = self._same_open_job(kind, params)
+        if same:
+            return same                       # never render the same thing twice
         jid = store.add_job(kind, title, params)
         self._q(kind).put((prio, jid))
         return jid
+
+    @staticmethod
+    def _same_open_job(kind, params):
+        """Id of a queued/running job of the same kind with the same settings (keys starting with _ ignored)."""
+        key = json.dumps({k: v for k, v in params.items() if not k.startswith("_")}, sort_keys=True, default=str)
+        for j in store.open_jobs(kind):
+            if json.dumps({k: v for k, v in j["params"].items() if not k.startswith("_")}, sort_keys=True,
+                          default=str) == key:
+                return j["id"]
+        return None
 
     def has_priority_work(self):
         """True if a normal-priority (live / your own) job is waiting or running."""
@@ -234,10 +252,19 @@ class Worker:
                     q.put(x)
                 later.clear()
             heavy_running = [r for r in self.running if r not in self.light_ids]
-            if not light and k > 0 and heavy_running and psutil.virtual_memory().available < self.PAR_MIN_FREE:
-                q.put((prio, jid))                # extra worker: only with enough free RAM; else the first one takes it
+            if not light and heavy_running:
+                q.put((prio, jid))                # only ONE heavy job (render / captions) at a time
                 time.sleep(3)
                 continue
+            if not light:
+                why = loadgate.busy_reason()      # busy PC: wait, never skip; it starts by itself later
+                if why:
+                    msg = f"Waiting: your PC is busy, {why}. Starts by itself when it is free."
+                    if j["message"] != msg:
+                        store.update_job(jid, message=msg)
+                    q.put((prio, jid))
+                    time.sleep(10)
+                    continue
             needs_net = j["kind"] in NET_KINDS and j["params"].get("source") != "recording"
             if needs_net and not recovery.NET.online:
                 with self.lock:
@@ -250,7 +277,7 @@ class Worker:
                 if light:
                     self.light_ids.add(jid)
             started = time.time()
-            store.update_job(jid, status="running", started=started, progress="Starting...")
+            store.update_job(jid, status="running", started=started, progress="Starting...", message="")
             try:
                 fn = {"find": self._find, "cut_top": self._cut_top, "cut_one": self._cut_one}.get(j["kind"])
                 if fn is None:
@@ -293,9 +320,15 @@ class Worker:
         """Run a program (no shell), stream its output into the job progress. Returns the full output."""
         if jid in self.cancel_ids:
             raise Cancelled()
+        if Path(str(cmd[0])).name.lower().startswith("whisper-cli"):
+            with WHISPER_LOCK:                # never two speech models in memory
+                return self._run(jid, cmd, cwd, step)
+        return self._run(jid, cmd, cwd, step)
+
+    def _run(self, jid, cmd, cwd, step):
         try:
             p = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW | BELOW_NORMAL)
         except FileNotFoundError:
             raise Fail(f"Could not start {Path(str(cmd[0])).name}. Is it installed?")
         with self.lock:

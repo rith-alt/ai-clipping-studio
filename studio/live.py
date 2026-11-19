@@ -1753,9 +1753,8 @@ class LiveManager:
         return eid
 
     def _submit(self, eid, name, t):
-        """Fair queue: a streamer with many clips already waiting goes behind the others (priority 2). When the
-        queue is longer than the limit, the WEAKEST waiting event (lowest x normal) is dropped, with the reason.
-        Recording is never blocked by the queue."""
+        """Fair queue: a streamer with many clips already waiting goes behind the others (priority 2). A long queue is
+        never cut: clips are only delayed (a notice is shown). Recording is never blocked by the queue."""
         import hwprofile
         waiting = [j for j in store.open_jobs("live_clip") if j["status"] == "queued"]
         mine = sum(1 for j in waiting if (store.event(j["params"].get("event_id")) or {}).get("streamer") == name)
@@ -1764,15 +1763,10 @@ class LiveManager:
         store.update_event(eid, status="queued", job_id=jid)
         limit = hwprofile.settings()["queue_max_live"]
         waiting = [j for j in store.open_jobs("live_clip") if j["status"] == "queued"]
-        if len(waiting) > limit:
-            evs = [(store.event(j["params"].get("event_id")) or {}, j) for j in waiting]
-            ev, j = min(evs, key=lambda x: (x[0].get("x") or 0, -x[1]["id"]))
-            self.worker.cancel(j["id"])
-            why = (f"Dropped: the clip queue was full ({len(waiting)} waiting, limit {limit}); this was the weakest "
-                   f"event ({ev.get('x')}x normal). Raise 'Live clips waiting' or 'Jobs at the same time' in Settings.")
-            store.update_event(ev.get("id"), status="dropped", message=why)
-            store.update_job(j["id"], message=why)
-            self.warn(f"{ev.get('streamer')}: {why}")
+        if len(waiting) > limit and len(waiting) % limit == 1:
+            # Nothing is skipped any more: every live clip waits its turn (the recording keeps the moment).
+            self.warn(f"{len(waiting)} live clips are waiting. They will all be made, one at a time, when the PC "
+                      f"has room (limit for this notice: {limit}).")
 
     def clip_now(self, name):
         """Manual clip of the last moments (uses the real chat numbers of the last 10 s for the hook)."""

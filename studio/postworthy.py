@@ -406,7 +406,7 @@ def signals(fr_pic, aud, sp, words, f, length, chat_top=None):
     return out
 
 
-def score_from(sig, pic, length, words_known):
+def score_from(sig, pic, length, words_known, kind="gaming"):
     raw = sum(s["points"] for s in sig.values())
     n = sum(1 for s in sig.values() if s["on"])
     score = raw * 1.2
@@ -417,9 +417,16 @@ def score_from(sig, pic, length, words_known):
         score = min(score, 59)
         reasons.append(f"needs at least {MIN_SIGNALS} signals together" +
                        ("" if words_known else " (no transcript yet: speech/laugh/payoff not checked)"))
+    import contentkind
+    calm_ok = contentkind.still_picture_ok(kind)       # talk / chatting / music / education / vlog: a still picture is normal
+    talking = sig["speech"]["on"] or sig["laugh"]["on"] or sig["loud"]["on"] or sig["chat"]["on"]
     if pic:
         if pic.get("dark_share", 0) >= 0.5:
             reject = f"mostly a loading/black screen ({pic['dark_share']:.0%} of the clip)"
+        elif calm_ok and talking:
+            pass                                           # e.g. a podcast: people talking over a still picture
+        elif calm_ok and not talking:
+            reject = "nothing happens: no excited talking, no laughter, no loud moment and chat is calm"
         elif pic.get("still_share", 0) >= 0.6:
             reject = (f"mostly a still screen: menu, map, shop or loading ({pic['still_share']:.0%} of the clip "
                       "barely moves)")
@@ -538,11 +545,13 @@ def plan_moment(source, start, dur, streamer, f=None, words=None, loud=None, cha
     f.setdefault("transcript", " ".join(w["w"] for w in words))
     sp = speech(words)
     sig = signals(pic, aud, sp, words, f, dur)
-    score, label, reasons, reject, n = score_from(sig, pic, dur, bool(words))
+    import contentkind
+    kind = contentkind.detect(f.get("game"), store.streamer_content_type(streamer), f.get("transcript"))
+    score, label, reasons, reject, n = score_from(sig, pic, dur, bool(words), kind)
     line = best_line(words, peak, aud) if words else None
     face_ok = bool(face) and not face.get("flag")
     lay, why = pick_layout(sig, pic, face_ok, sp, streamer_layout_default(streamer), channel,
-                           gaming=store.streamer_content_type(streamer) == "gaming")
+                           gaming=kind == "gaming")
     return {"rows": (pic or {}).get("rows"),
             "score": score, "label": label, "rejected": reject, "signals_on": n, "words_known": bool(words),
             "signals": sig, "reasons": reasons, "best_line": line, "comment_prompt": comment_prompt(sig, f, line, channel),
@@ -604,22 +613,24 @@ def score_clip(cid, save=True):
     aud = audio(loudness(path))
     sp = speech(words)
     sig = signals(pic, aud, sp, words, f, length)
-    score, label, reasons, reject, n = score_from(sig, pic, length, bool(words))
+    import contentkind
+    kind = contentkind.detect(f.get("game"), store.streamer_content_type(base["streamer"]), f.get("transcript"))
+    score, label, reasons, reject, n = score_from(sig, pic, length, bool(words), kind)
     peak = info.get("hook_peak_pos")
     line = best_line(words, peak, aud) if words else None
     ch = (store.family_root(base) or base).get("channel")
     face_ok = bool(store.facecam(base["streamer"])) and ((lay.get("facecam_check") or {}).get("face_in_box") is not False)
     letterbox = False
     pick, why = pick_layout(sig, None, face_ok, sp, streamer_layout_default(base["streamer"]), ch, letterbox,
-                            gaming=store.streamer_content_type(base["streamer"]) == "gaming")
-    pw = {"version": VERSION, "score": score, "label": label, "weak": score < WEAK_BELOW, "rejected": reject,
+                            gaming=kind == "gaming")
+    pw = {"version": VERSION, "kind": kind, "score": score, "label": label, "weak": score < WEAK_BELOW, "rejected": reject,
           "signals_on": n, "signals": sig, "reasons": reasons,
           "picture": {k: v for k, v in (pic or {}).items() if k != "series"},
           "audio": {k: v for k, v in (aud or {}).items() if not k.startswith("_")},
           "speech": sp, "length": round(length, 1),
           "best_line": line, "hook_now": ((lay.get("hook_on_screen") or {}).get("text") or info.get("hook_used") or ""),
           "comment_prompt": comment_prompt(sig, f, line, ch),
-          "save_line": "Save this for when you play 📌" if ch == 3 else None,
+          "save_line": ("Save this for when you play 📌" if kind == "gaming" else "Save this for later 📌") if ch == 3 else None,
           "layout_pick": {"layout": pick, "why": why, "made_in": lay.get("used")},
           "measured_file": path.name, "seconds": round(time.time() - t0, 1),
           "at": time.strftime("%Y-%m-%d %H:%M:%S")}

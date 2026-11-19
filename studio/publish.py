@@ -283,13 +283,11 @@ def make_meta(f, ch=None):
                  + (" Captions are automatic and may contain mistakes." if f.get("transcript") else ""))
     desc = "\n".join(lines)
 
-    tags = [tag(f["streamer"])]
-    if is_gta6(game):
-        tags += ["#gta6", "#gtavi"]               # only when the stream category really is GTA 6
-    elif game:
-        tags.append(tag(game))
+    import contentkind
+    kind = contentkind.detect(game, store.streamer_content_type(f["streamer"]), f.get("transcript"))
+    tags = [tag(f["streamer"])] + contentkind.hashtags(kind, game)    # game tags only for that real game
     tags += {"laugh": ["#funny"], "hype": ["#hype"], "shock": ["#reaction"]}.get(mood, [])
-    tags += ["#twitch", "#twitchclips"]
+    tags += ["#twitch", "#twitchclips"] if f.get("platform", "twitch") == "twitch" else ["#shorts"]
     seen, out = set(), []
     for t in tags:
         if t and t not in seen:
@@ -333,11 +331,13 @@ def channel_meta(f, ch, disp, game, quote, mood):
     lines.append(f"Source: {f['source']}")
     lines.append(f"Clip from twitch.tv/{f['streamer']}."
                  + (" Captions are automatic and may contain mistakes." if f.get("transcript") else ""))
+    import contentkind
+    kind = contentkind.detect(game, store.streamer_content_type(f["streamer"]), f.get("transcript"))
     tags = [tag(f["streamer"])]
-    if is_gta6(game):
-        tags += ch["gta_hashtags"].split()           # GTA tags only when the stream category really is GTA 6
-    elif game:
-        tags.append(tag(game))
+    if is_gta6(game) and ch.get("gta_hashtags"):
+        tags += ch["gta_hashtags"].split()           # the channel's own game-only tags (example: GTA 6)
+    else:
+        tags += contentkind.hashtags(kind, game)[:2]
     if st == "quote" and mood == "laugh":
         tags.append("#funny")
     tags += ch["hashtags"].split()

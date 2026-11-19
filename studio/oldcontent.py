@@ -287,6 +287,10 @@ class OldContent:
             self.wake.clear()
 
     def _low(self):
+        import loadgate
+        why = loadgate.idle_reason(self.worker)
+        if why:
+            return f"Waiting for an idle PC ({why}). Carries on by itself."
         c = cfg()
         free = psutil.virtual_memory().available / 1e6
         if free < c["old_min_free_mb"]:

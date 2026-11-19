@@ -181,9 +181,7 @@ def options(sig, channel_id=None):
     if channel_id == 1:                                     # Cinematics: only when the footage is really calm
         if calm:
             add("LOOK AT THIS DETAIL", f"calm footage: motion {mot} (calm = {channels.STILL}-{channels.CALM})")
-            if game in ("GTA 6", "GTA VI", "GRAND THEFT AUTO VI"):
-                add("GTA 6 LOOKS UNREAL HERE", f"game is GTA 6 and footage is calm (motion {mot})")
-            elif game:
+            if game:
                 add(f"{game} UP CLOSE", f"stream category '{sig['game']}' and calm footage (motion {mot})")
             add("JUST WATCH THIS", f"calm footage (motion {mot})")
     if late and spike and o:

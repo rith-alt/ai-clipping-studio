@@ -7,7 +7,7 @@ are picked once from the detected CPU threads, RAM and free disk. Anyone can rai
   pause_ram_mb      below this free RAM, NEW recordings are paused (running ones are never stopped)
   pause_cpu_pct     above this CPU (sustained 1 min), NEW recordings are paused
   connection_mbps   your internet download speed (optional, 0 = unknown) for the network warning
-  queue_max_live    live clip jobs waiting before the weakest events are dropped (shown with the reason)
+  queue_max_live    live clip jobs waiting before a notice is shown (nothing is dropped: clips are only delayed)
 """
 import shutil
 import time

@@ -387,7 +387,8 @@ CAPTION_LANGS = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish (Hindi + 
                  "de": "German", "pt": "Portuguese", "ko": "Korean", "other": "Other", "auto": "Auto detect",
                  "off": "No captions"}
 PLATFORMS = {"twitch": "Twitch", "youtube": "YouTube"}
-CONTENT_TYPES = {"gaming": "Gaming", "irl": "IRL or vlog", "talk": "Podcast or talk", "other": "Other"}
+import contentkind  # noqa: E402
+CONTENT_TYPES = dict(contentkind.KINDS)          # gaming, just chatting/IRL, podcast, sports, music, education, vlog, other
 CAPTION_DEFAULTS = {"caption_auto": True, "caption_words": 3, "caption_size": 78, "caption_color": "#FFFFFF",
                     "caption_highlight": "#FFD400", "caption_outline": "#000000", "caption_min_free_mb": 500,
                     "caption_engine": "v2", "caption_effect": "pop", "caption_font": "Arial"}
