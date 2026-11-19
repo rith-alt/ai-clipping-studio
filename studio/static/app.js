@@ -209,6 +209,70 @@ $("#showAdv").onchange = () => $("#page-settings").classList.toggle("showadv", $
 $("#openWelcome").onclick = () => openWelcome();
 initSettings();
 
+// ---------- Post it / Skip (8 s Undo: nothing is saved before that, so Undo never has to delete anything) ----------
+const pend = new Map();
+function lineState(c) {
+  if (c.posted_text) return { k: "posted", text: `Posted to ${c.posted_text}` };
+  if (c.approved_post || c.review === "reviewed") return { k: "line", text: "In posting line" };
+  if (c.review === "rejected") return { k: "skipped", text: "Skipped" };
+  return { k: "new", text: "Needs a decision" };
+}
+function decide(id, act, onHide, onRestore) {
+  if (pend.has(id)) return;
+  const t = setTimeout(() => commitDecision(id), 8000);
+  pend.set(id, { act, t, onRestore });
+  onHide();
+  undoToast(act === "post" ? "Added to the posting line." : "Skipped. The files are kept.", () => {
+    const p = pend.get(id); if (!p) return;
+    clearTimeout(p.t); pend.delete(id); p.onRestore(); toast("Undone.");
+  });
+}
+async function commitDecision(id) {
+  const p = pend.get(id); if (!p) return;
+  pend.delete(id);
+  try {
+    const d = await api(`/api/review/${id}`, { method: "POST", body: { action: p.act } });
+    const c = libClips.find((x) => x.id === id);
+    if (c) { if (p.act === "post") { c.review = "reviewed"; c.approved_post = 1; } else { c.review = "rejected"; c.approved_post = 0; } }
+    if (p.act === "post") { celebrate(); if (d.warning) toast(d.warning, true); }
+    if (page === "library") renderLibrary();
+    loadHomeCounts();
+  } catch (err) { toast(`Could not save that: ${err.message}. Try again.`, true); p.onRestore(); }
+}
+window.addEventListener("pagehide", () => {          // closing the window inside the 8 s: save it now
+  for (const [id, p] of pend) {
+    clearTimeout(p.t);
+    fetch(`/api/review/${id}`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-CSRF": CSRF || "" },
+      body: JSON.stringify({ action: p.act }) }).catch(() => {});
+  }
+  pend.clear();
+});
+function undoToast(text, onUndo) {
+  const u = $("#undoToast");
+  u.querySelector(".utext").textContent = text;
+  u.classList.remove("show"); void u.offsetWidth; u.classList.add("show");
+  const bar = u.querySelector(".ubar"); bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = "";
+  u.querySelector(".uundo").onclick = () => { u.classList.remove("show"); onUndo(); };
+  clearTimeout(timers.undo); timers.undo = setTimeout(() => u.classList.remove("show"), 8000);
+}
+async function unline(id) {
+  try {
+    await api(`/api/review/${id}`, { method: "POST", body: { action: "unline" } });
+    const c = libClips.find((x) => x.id === id); if (c) { c.review = "needs_review"; c.approved_post = 0; }
+    toast("Removed from the posting line. It is back in Review."); if (page === "library") renderLibrary(); loadHomeCounts();
+  } catch (err) { toast(err.message, true); }
+}
+async function loadHomeCounts() { try { const d = await api("/api/review/queue"); setCount($("#navReviewCount"), d.ids.length); } catch {} }
+function celebrate() {
+  const b = document.createElement("div"); b.className = "burst"; b.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 14; i++) {                     // CSP: no inline style attributes, so set them here
+    const dot = document.createElement("i");
+    dot.style.setProperty("--a", `${i * 360 / 14}deg`); dot.style.setProperty("--d", `${60 + (i % 3) * 22}px`);
+    b.appendChild(dot);
+  }
+  document.body.appendChild(b); setTimeout(() => b.remove(), 900);
+}
+
 // ---------- one box for every source ----------
 let lbInfo = null;
 async function lbCheck() {
@@ -316,9 +380,9 @@ $$(".bigbtn").forEach((b) => (b.onclick = () => {
 async function loadPosting() {
   try {
     const d = await api("/api/clips");
-    const n = (d.clips || []).filter((c) => c.approved_post && !c.merged_into).length;
-    $("#postCount").textContent = n ? `${plural(n, "clip")} approved and ready to post.` : "No approved clips yet. Approve clips on the Review page first.";
-  } catch (err) { $("#postCount").textContent = `Could not count approved clips (${err.message}). Try opening this page again.`; }
+    const n = (d.clips || []).filter((c) => (c.approved_post || c.review === "reviewed") && !c.merged_into).length;
+    $("#postCount").textContent = n ? `${plural(n, "clip")} in your posting line.` : "Your posting line is empty. Press \"Post it\" on a clip in Review.";
+  } catch (err) { $("#postCount").textContent = `Could not count the clips in your posting line (${err.message}). Try opening this page again.`; }
 }
 $("#postOpenLib").onclick = () => { go("library"); $("#libOnlyApproved").checked = true; $("#libOnlyApproved").dispatchEvent(new Event("change")); };
 $("#postSheet").onclick = () => $("#sheetBtn").click();
@@ -664,7 +728,7 @@ async function loadLibrary() {
 function renderLibrary() {
   const only = $("#libOnlyReview").checked, chf = $("#libChannel").value, onlyAp = $("#libOnlyApproved").checked;
   const list = libClips.filter((c) => !c.merged_into && (!only || (c.review !== "reviewed" && c.review !== "rejected")) &&
-    (!onlyAp || c.approved_post) &&
+    (!onlyAp || c.approved_post || c.review === "reviewed") &&
     (chf === "all" || (chf === "unsorted" ? !c.channel : String(c.channel) === chf)));
   if ($("#libSort").value === "score") {           // best post-worthy score first; not scored yet at the end
     list.sort((a, b) => (b.pw_score ?? -1) - (a.pw_score ?? -1) || b.id - a.id);
@@ -698,6 +762,13 @@ function renderLibrary() {
   }));
   pollCardThumbs();
   $$(".clip .metaform").forEach((f) => f.addEventListener("submit", saveMeta));
+  $$(".clip .postit, .clip .skipit").forEach((b) => (b.onclick = () => {
+    const card = b.closest(".clip"), id = Number(card.dataset.id), act = b.classList.contains("postit") ? "post" : "skip";
+    decide(id, act, () => { card.classList.add("decided"); card.querySelector(".mainacts").innerHTML = `<span class="tag state-${act === "post" ? "line" : "skipped"}">${act === "post" ? "In posting line" : "Skipped"}</span>`; },
+      () => renderLibrary());
+  }));
+  $$(".clip .unlinebtn").forEach((b) => (b.onclick = () => unline(Number(b.closest(".clip").dataset.id))));
+  $$(".clip").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
 }
 // Card thumbnails are made in the background (one at a time, when RAM is free); swap them in when ready.
 function pollCardThumbs() {
@@ -829,7 +900,7 @@ async function loadReview() {
 async function showReview() {
   const box = $("#rvBox");
   $("#rvCount").textContent = rv.ids.length ? `${rv.i + 1} of ${rv.ids.length} need review` : "";
-  if (!rv.ids.length) { box.innerHTML = '<p class="muted">Nothing needs review. New clips appear here automatically.</p>'; return; }
+  if (!rv.ids.length) { box.innerHTML = '<div class="empty"><p class="emptyicon">✓</p><p><b>All caught up!</b></p><p class="muted">New clips show up here by themselves. Want more? Add a streamer or clip a video.</p><button class="btn primary" type="button" id="rvEmptyGo">Add a link or a name</button></div>'; $("#rvEmptyGo").onclick = openLinkBox; return; }
   const id = rv.ids[rv.i];
   box.dataset.id = id;
   const d = await api(`/api/clips/${id}/postpack`).catch((e) => { box.textContent = e.message; });
@@ -844,14 +915,13 @@ async function showReview() {
       <label class="inline small">Channel <select id="rvCh"><option value="unsorted">Unsorted</option>${libChannels.map((x) => `<option value="${x.id}" ${c.channel === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>
       <label>Hook <input id="rvHook" maxlength="40" value="${esc(c.hook_now || "")}" placeholder="3-6 words"></label>
       <div class="row tight"><button id="rvHookGo" class="btn small" type="button" title="Makes a new hook version (old one kept)">Make hook version</button></div>
-      ${apprBox(c)}
       ${otherVersions(c)}
       <p class="small">${esc((c.smart_length || {}).reason || "")}</p>
-      <div class="row tight rvbtns"><button id="rvA" class="btn primary" type="button">Approve (A)</button><button id="rvR" class="btn danger" type="button">Reject (R)</button>
-        <button id="rvP" class="btn" type="button">&larr; Previous</button><button id="rvN" class="btn" type="button">Next &rarr;</button></div>
+      <div class="row tight rvbtns"><button id="rvA" class="btn primary big" type="button">Post it <kbd>P</kbd></button><button id="rvR" class="btn big" type="button">Skip <kbd>S</kbd></button>
+        <button id="rvP" class="btn ghost" type="button">&larr; Previous</button><button id="rvN" class="btn ghost" type="button">Next &rarr;</button></div>
     </div></div>
     <details class="small" open><summary>Post pack</summary>${packHtml(d)}</details>`;
-  $("#rvA").onclick = () => rvAct("approve"); $("#rvR").onclick = () => rvAct("reject");
+  $("#rvA").onclick = () => rvAct("post"); $("#rvR").onclick = () => rvAct("skip");
   $("#rvN").onclick = () => rvMove(1); $("#rvP").onclick = () => rvMove(-1);
   const refresh = async () => { const cc = await api("/api/clips"); libClips = cc.clips; showReview(); };
   $("#rvSaveT").onclick = async () => { try { await api(`/api/clips/${id}/meta`, { method: "PUT", body: { title: $("#rvTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); toast("Title saved."); refresh(); } catch (e) { toast(e.message, true); } };
@@ -859,22 +929,23 @@ async function showReview() {
   $("#rvHookGo").onclick = async () => { try { await api(`/api/clips/${id}/hook`, { method: "POST", body: { text: $("#rvHook").value, edited: true } }); toast("Hook version added to the queue."); pollJobs(); } catch (e) { toast(e.message, true); } };
 }
 function rvMove(k) { if (!rv.ids.length) return; rv.i = (rv.i + k + rv.ids.length) % rv.ids.length; showReview(); }
-async function rvAct(a) {
+function rvAct(a) {
   const id = rv.ids[rv.i];
   if (id == null) return;
-  try {
-    const d = await api(`/api/review/${id}`, { method: "POST", body: { action: a } });
-    toast(a === "approve" ? `Approved. Copied ${d.files.length} file(s) to ${d.folder}` : "Rejected (files kept; it no longer shows here).");
-    rv.ids.splice(rv.i, 1); if (rv.i >= rv.ids.length) rv.i = Math.max(0, rv.ids.length - 1); showReview();
-  } catch (err) { toast(err.message, true); }
+  const at = rv.i;
+  decide(id, a, () => {
+    $("#rvBox").classList.add(a === "post" ? "fly-up" : "fly-left");
+    setTimeout(() => { $("#rvBox").classList.remove("fly-up", "fly-left");
+      rv.ids.splice(at, 1); if (rv.i >= rv.ids.length) rv.i = Math.max(0, rv.ids.length - 1); showReview(); }, 260);
+  }, () => { rv.ids.splice(at, 0, id); rv.i = at; showReview(); });
 }
 $("#rvReload").onclick = loadReview;
 document.addEventListener("keydown", (ev) => {
   if (page !== "review" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { if (ev.key === "Escape") document.activeElement.blur(); return; }
   const k = ev.key.toLowerCase();
-  if (k === "a") rvAct("approve"); else if (k === "r") rvAct("reject");
-  else if (k === "n" || ev.key === "ArrowRight") rvMove(1); else if (k === "p" || ev.key === "ArrowLeft") rvMove(-1);
+  if (k === "p") rvAct("post"); else if (k === "s") rvAct("skip");
+  else if (ev.key === "ArrowRight") rvMove(1); else if (ev.key === "ArrowLeft") rvMove(-1);
   else if (k === "e") { ev.preventDefault(); $("#rvTitle")?.focus(); } else if (k === "h") { ev.preventDefault(); $("#rvHook")?.focus(); }
 });
 function lenBox(c) {
@@ -965,15 +1036,17 @@ function clipCard(c) {
     : `<p class="muted small">No captions text yet${c.caption_job ? " (captions are being made)" : ""}.</p>`;
   const when = c.kind === "live" ? esc((c.event_time || "").replace("T", " ")) : `past stream ${esc(c.vod)} at ${hms(c.moment)}`;
   const sw = scoreWords(c);
-  const status = c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>';
+  const ls = lineState(c);
+  const status = `<span class="tag state-${ls.k}">${esc(ls.text)}</span>`;
   return `<div class="card clip" data-id="${c.id}">
     <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}</div>
     <h3 class="cardtitle">${esc(c.title || c.name)}</h3>
     <p class="cardline"><b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""}${c.duration != null ? ` · ${Math.round(c.duration)} s` : ""}</p>
     <div class="row tight capline"><span class="scorew ${sw.cls}" title="How likely this moment is to do well (score ${sw.n ?? "not measured"} of 100)">${esc(sw.text)}</span>${status}${capBadge}</div>
-    ${apprBox(c)}
     <div class="actions mainacts">
-      <button class="btn small rev ${c.review === "reviewed" ? "" : "primary"}">${c.review === "reviewed" ? "Mark needs review" : "Approve"}</button>
+      ${ls.k === "new" ? '<button class="btn small primary postit" type="button">Post it</button><button class="btn small skipit" type="button">Skip</button>'
+        : ls.k === "line" ? '<button class="linkbtn unlinebtn" type="button">Remove from posting line</button>'
+        : ls.k === "skipped" ? '<button class="linkbtn unlinebtn" type="button">Bring back to Review</button>' : ""}
       ${c.cap ? `<a class="btn small" href="/download/${c.cap.id}" download>Download</a>` : c.exists ? `<a class="btn small" href="/download/${c.id}" download>Download</a>` : ""}
     </div>
     <details class="moredet"><summary>More details</summary>
@@ -995,7 +1068,7 @@ function clipCard(c) {
       <div class="row end tight"><span class="msg small"></span><button class="btn small primary">Save</button></div>
     </form>
     <div class="meta">
-      <span class="tag ${c.kind === "live" ? "live" : ""}" title="${c.kind === "live" ? "Cut while the stream was live" : "Cut from a past stream (VOD)"}">${c.kind === "live" ? "FROM LIVE" : "FROM PAST STREAM"}</span>${c.review === "reviewed" ? '<span class="tag done">Approved</span>' : c.review === "rejected" ? '<span class="tag">Rejected</span>' : '<span class="tag review">Needs review</span>'}${VARIANT[c.variant] && c.variant !== "captions" ? `<span class="tag">${c.variant === "remake" && c.look === "viral" ? "VIRAL STYLE" : VARIANT[c.variant]}</span>` : ""}<br>
+      <span class="tag ${c.kind === "live" ? "live" : ""}" title="${c.kind === "live" ? "Cut while the stream was live" : "Cut from a past stream (VOD)"}">${c.kind === "live" ? "FROM LIVE" : "FROM PAST STREAM"}</span>${VARIANT[c.variant] && c.variant !== "captions" ? `<span class="tag">${c.variant === "remake" && c.look === "viral" ? "VIRAL STYLE" : VARIANT[c.variant]}</span>` : ""}<br>
       <b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""} · ${when}<br>
       ${c.source_link ? `<a href="${esc(c.source_link)}" target="_blank" rel="noopener noreferrer" class="small">${esc(c.source_link)}</a><br>` : ""}
       ${c.kind === "live" ? `<span class="small">Chat ${e.messages_10s ?? "N/A"} msgs/10 s (${e.x_normal ?? "N/A"}x normal)</span><br>` : ""}

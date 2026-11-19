@@ -67,7 +67,7 @@
           <p id="homeLoad" class="loadline"></p>
         </div>
         <div class="bigacts">
-          <button class="bigbtn primary" data-act="review" type="button"><b>Review new clips</b><span id="homeReviewSub">Watch, approve or reject</span></button>
+          <button class="bigbtn primary" data-act="review" type="button"><b>Review new clips</b><span id="homeReviewSub">Post it or skip</span></button>
           <button class="bigbtn" data-act="addstreamer" type="button"><b>Add a streamer</b><span>Who should be clipped</span></button>
           <button class="bigbtn" data-act="clipone" type="button"><b>Clip a video</b><span>Paste a past stream or video link</span></button>
         </div>
@@ -84,12 +84,12 @@
 
     <!-- Ready to post -->
     <section id="page-posting" class="page">
-      <div class="head"><div><h1>Ready to post</h1><p class="muted">Clips you approved are copied to the "Approved to post" folder. Nothing is posted without you.</p></div></div>
+      <div class="head"><div><h1>Ready to post</h1><p class="muted">Clips you pressed "Post it" on wait here, in order. Nothing is posted without you.</p></div></div>
       <div class="card">
-        <h2>Your approved clips</h2>
+        <h2>Your posting line</h2>
         <p id="postCount" class="bigtext">Loading...</p>
         <div class="row">
-          <button id="postOpenLib" class="btn primary" type="button">Show approved clips</button>
+          <button id="postOpenLib" class="btn primary" type="button">Show the clips in the line</button>
           <button id="postSheet" class="btn" type="button" title="A spreadsheet with title, hashtags and file for each clip, to plan your posts">Make a posting list (spreadsheet)</button>
           <button id="postPaste" class="btn" type="button" title="After posting, paste the links back so the studio knows what is posted">Paste posted links</button>
         </div>
@@ -318,11 +318,11 @@
     <!-- Library -->
     <section id="page-library" class="page">
       <div class="head"><div><h1>Library</h1><p class="muted">All your clips, best first. Press a picture to play it.
-        Nothing is posted until you approve it.</p></div></div>
+        Nothing is posted until you press "Post it".</p></div></div>
       <div class="row filterbar">
           <label class="inline">Show <select id="libChannel"><option value="all">All channels</option></select></label>
           <label class="check"><input type="checkbox" id="libOnlyReview"> Only clips that need review</label>
-          <label class="check" title="Only clips ticked 'Ready to post'"><input type="checkbox" id="libOnlyApproved"> Only ready to post</label>
+          <label class="check"><input type="checkbox" id="libOnlyApproved"> Only clips in the posting line</label>
           <label class="inline">Sort <select id="libSort"><option value="score">Best moments first</option><option value="new">Newest first</option></select></label>
           <button id="refreshLib" class="btn">Refresh</button>
           <details class="headmore"><summary class="btn">More</summary><div class="headmenu">
@@ -367,10 +367,10 @@
 
     <!-- Review queue -->
     <section id="page-review" class="page">
-      <div class="head"><div><h1>Review</h1><p class="muted">Watch each new clip and decide: <b>Approve</b> (it goes to Ready to post) or <b>Reject</b>. Nothing is posted by itself.</p>
-        <details class="how"><summary>Keyboard shortcuts</summary><p class="muted small"><b>A</b> approve, <b>R</b> reject,
-        <b>N</b> or <b>&rarr;</b> next, <b>P</b> or <b>&larr;</b> previous, <b>E</b> edit title, <b>H</b> edit headline, <b>Esc</b> leave a box.
-        Approved clips are copied to "Ready to post / date / channel" with the chosen thumbnail and the text file.</p></details></div>
+      <div class="head"><div><h1>Review</h1><p class="muted">Watch each new clip and decide: <b>Post it</b> (it joins your posting line) or <b>Skip</b>. You can undo for 8 seconds.</p>
+        <details class="how"><summary>Keyboard shortcuts</summary><p class="muted small"><b>P</b> Post it, <b>S</b> Skip,
+        <b>&rarr;</b> next, <b>&larr;</b> previous, <b>E</b> edit title, <b>H</b> edit headline, <b>Esc</b> leave a box.
+        "Post it" copies the clip, its thumbnail and text file to "Ready to post / date / channel" and adds it to queue.csv.</p></details></div>
         <div class="row end nomargin"><span id="rvCount" class="muted small"></span><button id="rvReload" class="btn">Reload</button></div></div>
       <div id="rvBox" class="card"></div>
     </section>
@@ -645,6 +645,8 @@
 </div>
 
 <!-- Confirm dialog -->
+<div id="undoToast" class="undotoast" role="status"><span class="utext"></span><button class="uundo" type="button">Undo</button><span class="ubar"></span></div>
+
 <!-- First-run welcome guide -->
 <div id="welcome" class="modal hidden" role="dialog" aria-labelledby="wzTitle">
   <div class="card modal-card wizard">
@@ -682,7 +684,7 @@
     <!-- 4 -->
     <div class="wzstep hidden" data-step="4">
       <h2>Posting (optional)</h2>
-      <p>For now you post clips yourself: approved clips are copied to the "Approved to post" folder, ready to upload.</p>
+      <p>For now you post clips yourself: when you press "Post it", the clip joins your posting line and is copied to the "Ready to post" folder, ready to upload.</p>
       <p class="muted">Automatic posting to YouTube Shorts, TikTok and Instagram Reels is coming soon. It will stay OFF until you turn it on.</p>
     </div>
     <!-- 5 -->

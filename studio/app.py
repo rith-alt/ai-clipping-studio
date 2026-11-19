@@ -760,7 +760,46 @@ def review_action(cid):
         for x in fam:
             store.set_clip_review(x["id"], "needs_review")
         return ok()
+    if act == "post":                       # "Post it": reviewed + in the posting line (queue.csv + Ready to post)
+        root = store.family_root(c) or c
+        dest, made = postpack.to_ready(c)
+        for x in fam:
+            store.set_clip_review(x["id"], "reviewed")
+        res = approved.set_approved(root["id"], True)
+        return ok(folder=str(dest), files=made, rows=res.get("rows"), warning=res.get("warning"))
+    if act == "skip":                       # "Skip": rejected, files kept, hidden from Review
+        root = store.family_root(c) or c
+        for x in fam:
+            store.set_clip_review(x["id"], "rejected")
+        approved.set_approved(root["id"], False)
+        return ok()
+    if act == "unline":                     # "Remove from posting line": back to Review (files kept)
+        root = store.family_root(c) or c
+        approved.set_approved(root["id"], False)
+        for x in fam:
+            store.set_clip_review(x["id"], "needs_review")
+        return ok()
     raise store.Bad("Unknown action.")
+
+
+def posting_line_v1():
+    """Once (Post it / Skip): moments that were already approved count as 'In posting line' (added to queue.csv)."""
+    if store.get_setting("posting_line_v1"):
+        return
+    seen = set()
+    for c in store.clips():
+        r = store.family_root(c) or c
+        if r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        fam = store.family(r)
+        if any(x.get("review") == "reviewed" for x in fam) and not any(x.get("approved_post") for x in fam):
+            store.set_clip_approved(r["id"], True)
+    try:
+        approved.write_queue()
+    except Exception as e:
+        print(f"[posting line] queue.csv not rewritten: {e}")
+    store.set_setting("posting_line_v1", True)
 
 
 @app.get("/api/hooklib")
@@ -1994,6 +2033,10 @@ def main():
     bfill.start()                             # captions for older clips, only when the PC is idle
     import wordlists
     wordlists.start_learning()                # moment words learned from your own strong clips (every 6 h)
+    try:
+        posting_line_v1()                     # old "Approved" clips = In posting line (once)
+    except Exception as e:
+        print(f"[posting line] {e}")
     if not store.get_setting("channels_v1") and not store.open_jobs("channel_sort"):
         worker.submit("channel_sort", "Suggest channels for existing clips", {}, prio=jobs.LOW)
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
