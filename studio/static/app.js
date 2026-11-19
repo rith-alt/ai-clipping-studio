@@ -438,6 +438,209 @@ function wireGallery() {
   });
 }
 
+// ---------- clip editor: preview, inspector, timeline (the cut itself uses the existing re-cut job) ----------
+const ed = { id: null, rootId: null, start: 0, dur: 0, fps: 30, inT: 0, outT: 0, zoom: 1, sel: "play", undo: [], redo: [], hist: [], strip: null };
+const tc = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.round((t % 1) * 30) % 30;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`; };
+const edV = () => $("#edVideo");
+async function openEditor(id) {
+  const c = libClips.find((x) => x.id === id) || {};
+  go("editor");
+  $("#edShimmer").classList.remove("hidden");
+  let d, r;
+  try { d = await api(`/api/clips/${id}/postpack`); r = await api(`/api/clips/${id}/recut`); }
+  catch (err) { toast(`Could not open this clip: ${err.message}`, true); go("library"); return; }
+  Object.assign(ed, { id, best: d.best_id, rootId: d.root_id, start: r.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom: 1, sel: "play" });
+  $("#pageTitle").textContent = `Editor · ${c.title || d.best_name}`;
+  const v = edV();
+  v.src = `/media/${d.best_id}`;
+  v.onloadedmetadata = () => {
+    ed.dur = v.duration || (r.end - r.start); ed.outT = ed.dur; $("#edDur").textContent = tc(ed.dur);
+    $("#edShimmer").classList.add("hidden"); edLayout(); edRecord("Opened the clip");
+  };
+  v.ontimeupdate = edPlayhead;
+  v.onplay = v.onpause = () => { $("#edPlay").innerHTML = v.paused ? "&#9654;" : "&#10074;&#10074;"; };
+  $("#tlStrip").style.backgroundImage = `url(/api/clips/${d.best_id}/strip.jpg)`;
+  api(`/api/clips/${d.best_id}/wave`).then((w) => { ed.peaks = w.peaks; edWave(); }).catch(() => {});
+  edInspector(c, d);
+  $("#edZoom").value = 1;
+}
+function pps() { return ($("#tlScroll").clientWidth * ed.zoom) / Math.max(0.1, ed.dur); }
+const t2x = (t) => t * pps(), x2t = (x) => Math.min(ed.dur, Math.max(0, x / pps()));
+function edLayout() {
+  if (!ed.dur) return;
+  const w = $("#tlScroll").clientWidth * ed.zoom;
+  $("#tlInner").style.width = `${w}px`;
+  $("#tlStrip").style.backgroundSize = `${w}px 100%`;
+  const xi = t2x(ed.inT), xo = t2x(ed.outT);
+  $("#hIn").style.left = `${xi}px`; $("#hOut").style.left = `${xo}px`;
+  $("#tlSel").style.left = `${xi}px`; $("#tlSel").style.width = `${xo - xi}px`;
+  $("#tlDimL").style.width = `${xi}px`; $("#tlDimR").style.left = `${xo}px`;
+  $("#edIn").textContent = tc(ed.inT); $("#edOut").textContent = tc(ed.outT); $("#edLen").textContent = `${(ed.outT - ed.inT).toFixed(2)} s`;
+  const step = ed.zoom * $("#tlScroll").clientWidth / ed.dur > 60 ? 1 : ed.dur > 40 ? 5 : 2;
+  let marks = "";
+  for (let t = 0; t <= ed.dur + 0.01; t += step) marks += `<span style="left:${t2x(t)}px">${tc(t).slice(0, 5)}</span>`;
+  $("#tlRuler").innerHTML = "";
+  $("#tlRuler").insertAdjacentHTML("beforeend", marks.replace(/style="left:([\d.]+)px"/g, 'data-x="$1"'));
+  $$("#tlRuler span").forEach((s) => (s.style.left = `${s.dataset.x}px`));
+  edWave(); edPlayhead();
+}
+function edWave() {
+  const cv = $("#tlWave"); if (!ed.peaks || !ed.dur) return;
+  const w = Math.min(16000, Math.round($("#tlScroll").clientWidth * ed.zoom)), h = cv.clientHeight || 48;
+  cv.width = w; cv.height = h; cv.style.width = `${w}px`;
+  const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement);
+  g.clearRect(0, 0, w, h); g.fillStyle = css.getPropertyValue("--stone").trim() || "#A49B8E"; g.globalAlpha = .55;
+  const n = ed.peaks.length;
+  for (let x = 0; x < w; x += 2) { const p = ed.peaks[Math.floor(x / w * n)] || 0; const bh = Math.max(1, p * (h - 4)); g.fillRect(x, (h - bh) / 2, 1.4, bh); }
+}
+function edPlayhead() {
+  const v = edV(); if (!ed.dur) return;
+  $("#tlPlay").style.left = `${t2x(v.currentTime)}px`; $("#edTime").textContent = tc(v.currentTime);
+  if (!v.paused && v.currentTime >= ed.outT) { v.pause(); v.currentTime = ed.outT; }
+}
+function snapT(t) {
+  if (!$("#edSnap").checked) return t;
+  const tol = 8 / pps();
+  for (const s of [edV().currentTime, 0, ed.dur, ed.inT, ed.outT]) if (Math.abs(t - s) < tol) return s;
+  return t;
+}
+function edSet(which, t, label) {
+  const before = { inT: ed.inT, outT: ed.outT };
+  t = Math.round(t * ed.fps) / ed.fps;
+  if (which === "in") ed.inT = Math.min(Math.max(0, t), ed.outT - 1);
+  else ed.outT = Math.max(Math.min(ed.dur, t), ed.inT + 1);
+  if (label && (before.inT !== ed.inT || before.outT !== ed.outT)) { ed.undo.push(before); ed.redo = []; edRecord(label); }
+  edLayout(); edDraftSave();
+}
+function edRecord(label) {
+  ed.hist.push({ label, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), inT: ed.inT, outT: ed.outT });
+  $("#undoBtn").disabled = !ed.undo.length; $("#redoBtn").disabled = !ed.redo.length;
+  if (typeof renderHistory === "function") renderHistory();
+}
+function renderHistory() {                         // visual undo history: click a step to go back to it
+  const ol = document.querySelector("#edHist"); if (!ol) return;
+  ol.innerHTML = ed.hist.slice(-30).map((h, i, arr) => `<li data-i="${ed.hist.length - arr.length + i}" class="${i === arr.length - 1 ? "cur" : ""}"><span>${esc(h.label)}</span><time>${h.at}</time></li>`).reverse().join("");
+  ol.querySelectorAll("li").forEach((li) => (li.onclick = () => { const h = ed.hist[Number(li.dataset.i)];
+    if (h.inT === ed.inT && h.outT === ed.outT) return; ed.undo.push({ inT: ed.inT, outT: ed.outT }); ed.redo = [];
+    ed.inT = h.inT; ed.outT = h.outT; edLayout(); edRecord(`Back to: ${h.label}`); edDraftSave(); }));
+}
+function edUndo() { if (!ed.undo.length) return; ed.redo.push({ inT: ed.inT, outT: ed.outT }); Object.assign(ed, ed.undo.pop()); edLayout(); edRecord("Undo"); edDraftSave(); }
+function edRedo() { if (!ed.redo.length) return; ed.undo.push({ inT: ed.inT, outT: ed.outT }); Object.assign(ed, ed.redo.pop()); edLayout(); edRecord("Redo"); edDraftSave(); }
+function edDraftSave() {                            // auto-save of the trim draft (this browser), shown as "Saved"
+  try { localStorage.setItem(`cs_trim_${ed.rootId}`, JSON.stringify({ inT: ed.inT, outT: ed.outT })); } catch {}
+  clearTimeout(timers.edsave); timers.edsave = setTimeout(() => markSaved("Saved"), 400);
+}
+function dragHandle(el, which) {
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); ed.sel = which; el.focus();
+    const start = { inT: ed.inT, outT: ed.outT }, box = $("#tlInner").getBoundingClientRect();
+    const move = (ev) => { const t = snapT(x2t(ev.clientX - box.left)); edSet(which, t); edV().currentTime = which === "in" ? ed.inT : ed.outT; };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
+      if (start.inT !== ed.inT || start.outT !== ed.outT) { ed.undo.push(start); ed.redo = []; edRecord(which === "in" ? "Moved the start" : "Moved the end"); } };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+  el.addEventListener("focus", () => (ed.sel = which));
+}
+dragHandle($("#hIn"), "in"); dragHandle($("#hOut"), "out");
+$("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag on the timeline moves the playhead
+  if (e.target.closest(".tl-h")) return;
+  const box = $("#tlInner").getBoundingClientRect(); ed.sel = "play";
+  const seek = (ev) => { edV().currentTime = snapT(x2t(ev.clientX - box.left)); edPlayhead(); };
+  seek(e); const el = $("#tlInner"); el.setPointerCapture(e.pointerId);
+  const up = () => { el.removeEventListener("pointermove", seek); el.removeEventListener("pointerup", up); };
+  el.addEventListener("pointermove", seek); el.addEventListener("pointerup", up);
+});
+$("#tlInner").addEventListener("pointermove", (e) => {            // hover preview: timecode + filmstrip frame
+  const box = $("#tlInner").getBoundingClientRect(), x = e.clientX - box.left, t = x2t(x), hv = $("#tlHover");
+  hv.style.left = `${x}px`; hv.querySelector(".tc").textContent = tc(t); hv.classList.add("on");
+  const th = hv.querySelector(".thumb"), k = Math.min(23, Math.floor(t / ed.dur * 24));
+  th.style.backgroundImage = $("#tlStrip").style.backgroundImage; th.style.backgroundSize = "2400% 100%"; th.style.backgroundPosition = `${k / 23 * 100}% 0`;
+});
+$("#tlInner").addEventListener("pointerleave", () => $("#tlHover").classList.remove("on"));
+$("#tlScroll").addEventListener("wheel", (e) => {                 // Ctrl + wheel = zoom around the mouse
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const sc = $("#tlScroll"), box = sc.getBoundingClientRect(), t = x2t(e.clientX - box.left + sc.scrollLeft);
+  ed.zoom = Math.min(12, Math.max(1, ed.zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); $("#edZoom").value = ed.zoom; edLayout();
+  sc.scrollLeft = t2x(t) - (e.clientX - box.left);
+}, { passive: false });
+$("#edZoom").oninput = () => { ed.zoom = Number($("#edZoom").value); edLayout(); };
+$("#edZoomIn").onclick = () => { ed.zoom = Math.min(12, ed.zoom * 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
+$("#edZoomOut").onclick = () => { ed.zoom = Math.max(1, ed.zoom / 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
+$("#edPlay").innerHTML = "&#9654;";
+$("#edPlay").onclick = () => { const v = edV(); if (v.paused) { if (v.currentTime >= ed.outT - 0.05) v.currentTime = ed.inT; v.play(); } else v.pause(); };
+$("#edBack").onclick = () => { edV().pause(); go("library"); };
+$("#edCut").onclick = async () => {
+  const a = ed.start + ed.inT, b = ed.start + ed.outT, btn = $("#edCut");
+  btn.disabled = true;
+  try { await api(`/api/clips/${ed.id}/recut`, { method: "POST", body: { start: a, end: b } });
+    toast(`New cut (${(ed.outT - ed.inT).toFixed(1)} s) is being made. The old version is kept.`); markSaved("Cut queued"); pollJobs(); }
+  catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+};
+function edKeys(ev) {
+  if (page !== "editor" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return false;
+  const v = edV(), k = ev.key, f = (ev.shiftKey ? 10 : 1) / ed.fps;
+  if (k === " ") { ev.preventDefault(); $("#edPlay").click(); return true; }
+  if (k === "i" || k === "I") { edSet("in", v.currentTime, "Set the start (I)"); return true; }
+  if (k === "o" || k === "O") { edSet("out", v.currentTime, "Set the end (O)"); return true; }
+  if (k === "ArrowLeft" || k === "ArrowRight") {
+    ev.preventDefault(); const dir = k === "ArrowLeft" ? -1 : 1;
+    if (ed.sel === "in" || ed.sel === "out") { edSet(ed.sel, (ed.sel === "in" ? ed.inT : ed.outT) + dir * f, ed.sel === "in" ? "Nudged the start" : "Nudged the end"); v.currentTime = ed.sel === "in" ? ed.inT : ed.outT; }
+    else { v.pause(); v.currentTime = Math.min(ed.dur, Math.max(0, v.currentTime + dir * f)); edPlayhead(); }
+    return true;
+  }
+  return false;
+}
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && page === "editor" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+    ev.preventDefault(); ev.shiftKey ? edRedo() : edUndo(); return;
+  }
+  if (!ev.ctrlKey && !ev.altKey && !ev.metaKey) edKeys(ev);
+});
+$("#undoBtn").onclick = () => edUndo(); $("#redoBtn").onclick = () => edRedo();
+function makeResizer(el, cssVar, key, axis, min, max) {            // resizable panels, remembered
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("on");
+    const box = $("#editor").getBoundingClientRect();
+    const move = (ev) => {
+      const v = axis === "y" ? box.bottom - ev.clientY : box.right - ev.clientX;
+      const px = Math.min(max, Math.max(min, v)); $("#editor").style.setProperty(cssVar, `${px}px`); edLayout();
+      try { localStorage.setItem(key, String(px)); } catch {}
+    };
+    const up = () => { el.classList.remove("on"); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+  try { const v = localStorage.getItem(key); if (v) $("#editor").style.setProperty(cssVar, `${v}px`); } catch {}
+}
+makeResizer($("#edResize"), "--tl-h", "cs_tl_h", "y", 150, 420);
+makeResizer($("#edVResize"), "--insp-w", "cs_insp_w", "x", 260, 520);
+window.addEventListener("resize", () => { if (page === "editor") edLayout(); });
+function edInspector(c, d) {
+  const sw = scoreWords(c), ls = lineState(c);
+  $("#edInspector").innerHTML = `<h3 class="insp-h">Clip</h3>
+    <label>Title <input id="edTitle" maxlength="100" value="${esc(c.title || d.texts.title || "")}"></label>
+    <p class="cardline"><b>${esc(c.display || c.streamer || "")}</b>${c.game ? " · " + esc(c.game) : ""}</p>
+    <div class="row tight"><span class="scorew ${sw.cls}">${esc(sw.text)}</span><span class="tag state-${ls.k}">${esc(ls.text)}</span></div>
+    <h3 class="insp-h">Look</h3>
+    <label>Layout <select id="edLay"><option value="">Keep this layout</option>${Object.entries(PW_LAYOUTS).map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
+    <p class="muted small">Picking a layout makes a new version (the old one is kept).</p>
+    <h3 class="insp-h">Trim</h3>
+    <p class="muted small">Drag the gold handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10).</p>
+    <div class="insp-acts">${ls.k === "new" ? '<button id="edPost" class="btn" type="button">Post it</button><button id="edSkip" class="btn ghost" type="button">Skip</button>' : ""}
+      <button id="edExport" class="btn" type="button">Export…</button></div>
+    <h3 class="insp-h">History</h3><ol id="edHist" class="hist" aria-label="Undo history"></ol>`;
+  let tsave;
+  $("#edTitle").oninput = () => { clearTimeout(tsave); tsave = setTimeout(async () => {
+    try { await api(`/api/clips/${ed.rootId}/meta`, { method: "PUT", body: { title: $("#edTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); markSaved("Saved"); }
+    catch (err) { toast(err.message, true); } }, 900); };
+  $("#edLay").onchange = async () => { const lay = $("#edLay").value; if (!lay) return;
+    try { await api(`/api/clips/${ed.rootId}/layout`, { method: "POST", body: { layout: lay } }); toast("A new version in this layout is being made."); pollJobs(); } catch (err) { toast(err.message, true); } };
+  if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
+  $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
+}
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
@@ -905,6 +1108,7 @@ function renderLibrary() {
       () => renderLibrary());
   }));
   $$(".clip .unlinebtn").forEach((b) => (b.onclick = () => unline(Number(b.closest(".clip").dataset.id))));
+  $$(".clip .editbtn").forEach((b) => (b.onclick = () => openEditor(Number(b.closest(".clip").dataset.id))));
   $$(".clip").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
   wireGallery();
 }
@@ -1057,11 +1261,12 @@ async function showReview() {
       ${otherVersions(c)}
       <p class="small">${esc((c.smart_length || {}).reason || "")}</p>
       <div class="row tight rvbtns"><button id="rvA" class="btn primary big" type="button">Post it <kbd>P</kbd></button><button id="rvR" class="btn big" type="button">Skip <kbd>S</kbd></button>
-        <button id="rvP" class="btn ghost" type="button">&larr; Previous</button><button id="rvN" class="btn ghost" type="button">Next &rarr;</button></div>
+        <button id="rvEdit" class="btn ghost" type="button">Edit</button><button id="rvP" class="btn ghost" type="button">&larr; Previous</button><button id="rvN" class="btn ghost" type="button">Next &rarr;</button></div>
     </div></div>
     <details class="small" open><summary>Post pack</summary>${packHtml(d)}</details>`;
   $("#rvA").onclick = () => rvAct("post"); $("#rvR").onclick = () => rvAct("skip");
   $("#rvN").onclick = () => rvMove(1); $("#rvP").onclick = () => rvMove(-1);
+  $("#rvEdit").onclick = () => openEditor(id);
   const refresh = async () => { const cc = await api("/api/clips"); libClips = cc.clips; showReview(); };
   $("#rvSaveT").onclick = async () => { try { await api(`/api/clips/${id}/meta`, { method: "PUT", body: { title: $("#rvTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); toast("Title saved."); refresh(); } catch (e) { toast(e.message, true); } };
   $("#rvCh").onchange = async () => { try { await api(`/api/clips/${id}/channel`, { method: "POST", body: { channel: $("#rvCh").value } }); toast("Channel saved (set by me)."); refresh(); } catch (e) { toast(e.message, true); } };
@@ -1187,6 +1392,7 @@ function clipCard(c) {
         : ls.k === "line" ? '<button class="linkbtn unlinebtn" type="button">Remove from posting line</button>'
         : ls.k === "skipped" ? '<button class="linkbtn unlinebtn" type="button">Bring back to Review</button>' : ""}
       ${c.cap ? `<a class="btn small" href="/download/${c.cap.id}" download>Download</a>` : c.exists ? `<a class="btn small" href="/download/${c.id}" download>Download</a>` : ""}
+      ${playable ? '<button class="btn small ghost editbtn" type="button" title="Open in the editor: trim, preview, export">Edit</button>' : ""}
     </div>
     <details class="moredet"><summary>More details</summary>
     ${c.cap ? `<p class="small muted showing">Showing: the version with captions.</p>` : ""}

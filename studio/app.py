@@ -676,6 +676,54 @@ def get_recut(cid):
               min=lo, max=hi, max_len=smartlen.settings()["clip_max"])
 
 
+def _editor_cache(c, kind):
+    p = Path(c["path"])
+    st = p.stat()
+    d = store.DATA / "frames" / "editor"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{kind}_{c['id']}_{int(st.st_mtime)}_{st.st_size}"
+
+
+@app.get("/api/clips/<int:cid>/strip.jpg")
+def clip_strip(cid):
+    """Filmstrip for the editor timeline: 24 small frames in one image (cached in the data folder)."""
+    c, p = clip_or_404(cid)
+    if not p.exists():
+        abort(404)
+    out = _editor_cache(c, "strip").with_suffix(".jpg")
+    if not out.exists():
+        dur = (jobs.ffprobe(p) or {}).get("duration") or c.get("duration") or 30
+        n = 24
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p), "-vf",
+                            f"fps={n / max(1.0, float(dur)):.5f},scale=-2:120,tile={n}x1", "-frames:v", "1", "-q:v", "5",
+                            str(out)], capture_output=True, timeout=120, creationflags=jobs.NO_WINDOW | jobs.BELOW_NORMAL)
+        if r.returncode or not out.exists():
+            abort(404)
+    return send_file(out, mimetype="image/jpeg", max_age=3600)
+
+
+@app.get("/api/clips/<int:cid>/wave")
+def clip_wave(cid):
+    """Audio waveform peaks for the editor timeline (800 values 0..1, cached in the data folder)."""
+    c, p = clip_or_404(cid)
+    if not p.exists():
+        abort(404)
+    out = _editor_cache(c, "wave").with_suffix(".json")
+    if out.exists():
+        return ok(**json.loads(out.read_text()))
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"],
+                       capture_output=True, timeout=120, creationflags=jobs.NO_WINDOW | jobs.BELOW_NORMAL)
+    import array
+    a = array.array("h", r.stdout[: len(r.stdout) // 2 * 2])
+    n = 800
+    step = max(1, len(a) // n)
+    peaks = [max((abs(x) for x in a[i:i + step]), default=0) / 32768 for i in range(0, step * n, step)][:n]
+    top = max(peaks or [1]) or 1
+    data = {"peaks": [round(v / top, 3) for v in peaks], "duration": len(a) / 4000}
+    out.write_text(json.dumps(data))
+    return ok(**data)
+
+
 @app.post("/api/clips/<int:cid>/recut")
 def post_recut(cid):
     c, p = clip_or_404(cid)

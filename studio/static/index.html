@@ -90,6 +90,52 @@
       </div>
     </section>
 
+    <!-- Clip editor -->
+    <section id="page-editor" class="page">
+      <div class="editor" id="editor">
+        <div class="ed-main">
+          <div class="ed-preview">
+            <div id="edShimmer" class="shimmer" aria-hidden="true"></div>
+            <video id="edVideo" preload="auto" playsinline aria-label="Clip preview"></video>
+          </div>
+          <div class="ed-ctrls">
+            <button id="edPlay" class="iconbtn" type="button" aria-label="Play (Space)" title="Play / pause (Space)"></button>
+            <span class="tc"><b id="edTime">00:00.00</b> / <span id="edDur">00:00.00</span></span>
+            <span class="sp"></span>
+            <span class="tc">In <b id="edIn">00:00.00</b></span><span class="tc">Out <b id="edOut">00:00.00</b></span>
+            <span class="tc">Length <b id="edLen">0.0 s</b></span>
+          </div>
+        </div>
+        <div class="ed-vresize" id="edVResize" role="separator" aria-orientation="vertical" title="Drag to resize the side panel"></div>
+        <aside class="inspector" id="edInspector" aria-label="Clip settings"></aside>
+        <div class="ed-resize" id="edResize" role="separator" aria-orientation="horizontal" title="Drag to resize the timeline"></div>
+        <div class="timeline" id="edTimeline">
+          <div class="tl-tools">
+            <button id="edBack" class="btn ghost small" type="button">&larr; Library</button>
+            <span class="sp"></span>
+            <label class="check small"><input type="checkbox" id="edSnap" checked> Snap</label>
+            <button id="edZoomOut" class="iconbtn" type="button" aria-label="Zoom out" title="Zoom out (Ctrl + mouse wheel)">&minus;</button>
+            <input id="edZoom" type="range" min="1" max="12" step="0.25" value="1" aria-label="Zoom">
+            <button id="edZoomIn" class="iconbtn" type="button" aria-label="Zoom in" title="Zoom in (Ctrl + mouse wheel)">+</button>
+            <button id="edCut" class="btn primary" type="button" title="Makes a new version from In to Out (the old one is kept)">Make this cut</button>
+          </div>
+          <div class="tl-scroll" id="tlScroll">
+            <div class="tl-inner" id="tlInner">
+              <div class="tl-ruler" id="tlRuler"></div>
+              <div class="tl-strip" id="tlStrip"></div>
+              <canvas class="tl-wave" id="tlWave"></canvas>
+              <div class="tl-dim l" id="tlDimL"></div><div class="tl-dim r" id="tlDimR"></div>
+              <div class="tl-sel" id="tlSel"></div>
+              <button class="tl-h in" id="hIn" type="button" aria-label="Start handle (arrow keys move it one frame)"></button>
+              <button class="tl-h out" id="hOut" type="button" aria-label="End handle (arrow keys move it one frame)"></button>
+              <div class="tl-play" id="tlPlay"><span></span></div>
+              <div class="tl-hover" id="tlHover"><div class="thumb"></div><span class="tc"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Ready to post -->
     <section id="page-posting" class="page">
       <div class="head"><div><h1>Ready to post</h1><p class="muted">Clips you pressed "Post it" on wait here, in order. Nothing is posted without you.</p></div></div>
