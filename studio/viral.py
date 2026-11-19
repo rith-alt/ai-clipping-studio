@@ -141,6 +141,9 @@ def headline_filter(text, anchor="facecam_edge"):
         why = "top safe margin (8%) (no facecam panel in this layout)"
     k = key_index(words)
     sp = font.getlength(" ")
+    anim = bool(store.get_setting("fx_hook_anim", True))
+    if anim:
+        bw += 2                                  # bolder edge
     parts, idx = [], 0
     hook_key = YELLOW.replace("#", "0x")
     for li, ln in enumerate(lines):
@@ -151,8 +154,10 @@ def headline_filter(text, anchor="facecam_edge"):
         y = y_cap_top - (asc - cap)
         for w in ln:
             colour = hook_key if idx == k else "0xFFFFFF"
+            ya = f"'{y:.0f}+18*max(0,1-t/0.22)'" if anim else f"{y:.0f}"
+            al = ":alpha='min(1,t/0.18)'" if anim else ""
             parts.append(f"drawtext=fontfile='{fontfile}':text='{w}':fontsize={size}:fontcolor={colour}:borderw={bw}:"
-                         f"bordercolor=black:x={x:.0f}:y={y:.0f}:y_align=font:enable='lt(t,3)'")
+                         f"bordercolor=black:x={x:.0f}:y={ya}:y_align=font{al}:enable='lt(t,3)'")
             x += font.getlength(w) + sp
             idx += 1
     return ",".join(parts), f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"

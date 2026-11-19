@@ -261,6 +261,10 @@ def make_ass(words, cfg, effect="pop"):
             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
             "MarginL, MarginR, MarginV, Encoding\n" + styles +
             "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    import viralfx
+    kw_on, emo_on = bool(cfg.get("fx_keywords")), bool(cfg.get("fx_emoji"))
+    kx = set(cfg.get("fx_key_extra") or [])
+    key_in = f"{{\\c{hi_in}\\fscx114\\fscy114}}"
     lines = []
     for gi, g in enumerate(groups):
         nxt = groups[gi + 1][0]["a"] if gi + 1 < len(groups) else None
@@ -279,8 +283,14 @@ def make_ass(words, cfg, effect="pop"):
             parts = []
             for j, x in enumerate(g):
                 t = esc(x["w"].upper() if upper else x["w"])
+                is_key = kw_on and viralfx.key_word(x["w"], kx)
+                if emo_on and is_key and viralfx.emoji_for(x["w"]):
+                    t += f"{{\\fnSegoe UI Emoji}} {viralfx.emoji_for(x['w'])}"
                 if j == i:
-                    parts.append(f"{squeeze or active}{t}{{\\r}}")
+                    big = "\\fscx122\\fscy122" if is_key and not squeeze else ""
+                    parts.append(f"{(squeeze or active)[:-1] + big + '}' if big else (squeeze or active)}{t}{{\\r}}")
+                elif is_key:
+                    parts.append(f"{key_in}{t}{{\\r}}")
                 elif effect == "reveal" and j > i:
                     parts.append(f"{{\\alpha&HFF&}}{t}{{\\r}}")
                 else:

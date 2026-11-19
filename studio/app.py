@@ -1372,6 +1372,41 @@ def review_clip(cid):
     return ok()
 
 
+@app.get("/api/viralfx")
+def get_viralfx():
+    import viralfx
+    return ok(settings=viralfx.settings(), names=viralfx.NAMES, voices=viralfx.VOICES)
+
+
+@app.put("/api/viralfx")
+def put_viralfx():
+    import viralfx
+    return ok(settings=viralfx.save(body()))
+
+
+@app.get("/api/clips/<int:cid>/fx")
+def get_clip_fx(cid):
+    import publish
+    c, _ = clip_or_404(cid)
+    root = store.family_root(c) or c
+    return ok(fx=publish.read_info(root).get("fx") or {}, used=(publish.read_info(c).get("captions") or {}).get("effects") or [])
+
+
+@app.put("/api/clips/<int:cid>/fx")
+def put_clip_fx(cid):
+    """This clip's own effect choices (used the next time its captions are made). Saved in its info file."""
+    import publish
+    import viralfx
+    c, _ = clip_or_404(cid)
+    root = store.family_root(c) or c
+    d = body()
+    fx = {k: bool(v) for k, v in d.items() if k in viralfx.DEFAULTS and isinstance(viralfx.DEFAULTS[k], bool)}
+    info = publish.read_info(root)
+    info["fx"] = fx
+    publish.write_info(root["path"], info)
+    return ok(fx=fx)
+
+
 @app.get("/api/favs")
 def get_favs():
     return ok(ids=store.get_setting("fav_clips", []) or [])

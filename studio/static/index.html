@@ -469,6 +469,18 @@
           <button class="themebtn" data-theme-pick="warm" type="button" role="radio"><span class="sw warm"></span>Warm Studio</button>
         </div>
       </div>
+      <div class="card" id="fxCard">
+        <h2>Clip style</h2>
+        <p class="explain">Edit effects that top Shorts/Reels use. All automatic; switch any of them off. They are added when a clip's captions are made.</p>
+        <div id="fxList" class="fxlist"></div>
+        <div class="row">
+          <label class="grow">Your own music folder (royalty-free songs you own; nothing is downloaded)<input name="fx_music_dir" id="fxMusicDir" placeholder="empty = no music"></label>
+          <label class="grow">Your own sound-effects folder (files named whoosh*, hit*, pop*)<input name="fx_sfx_dir" id="fxSfxDir" placeholder="empty = the studio's own sounds"></label>
+        </div>
+        <div class="row adv"><label>Music volume (dB) <input id="fxMusicDb" type="number" min="-40" max="-12"></label>
+          <label>Voice effect <select id="fxVoiceKind"></select></label></div>
+        <div class="row end"><span id="fxMsg" class="msg small"></span><button id="fxSave" class="btn primary" type="button">Save</button></div>
+      </div>
       <div class="card" id="soundCard">
         <h2>Sounds</h2>
         <p class="explain">A soft chime when a new clip is ready. Off unless you turn it on.</p>

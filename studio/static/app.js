@@ -151,12 +151,12 @@ function go(p) {
   if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
   if (p === "settings" && $("#doctorCard").parentElement.id === "toolsSlot") $("#updApply").closest(".card").after($("#doctorCard"));
   if (["system", "old", "tools"].includes(p)) setAdv(true);
-  if (p === "settings") { loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
+  if (p === "settings") { loadFx(); loadSettings(); loadLiveSettings(); loadLayout(); loadCaptions(); loadStartup(); loadChannels(); loadHooks(); loadDoctor(); loadLen(); loadHookLib(); loadWords(); loadHardware(); loadUpdate(); }
 }
 $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
 
 // ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
-const SET_TAB = { "Sounds": "general", "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
+const SET_TAB = { "Clip style": "clips", "Sounds": "general", "Look": "general", "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
   "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
   "Captions": "captions", "Moment words": "advanced",
   "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
@@ -637,6 +637,7 @@ function edInspector(c, d) {
     <h3 class="insp-h">Look</h3>
     <label>Layout <select id="edLay"><option value="">Keep this layout</option>${Object.entries(PW_LAYOUTS).map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
     <p class="muted small">Picking a layout makes a new version (the old one is kept).</p>
+    <h3 class="insp-h">Effects</h3><div id="edFx" class="fxlist"></div>
     <h3 class="insp-h">Trim</h3>
     <p class="muted small">Drag the gold handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10).</p>
     <div class="insp-acts">${ls.k === "new" ? '<button id="edPost" class="btn" type="button">Post it</button><button id="edSkip" class="btn ghost" type="button">Skip</button>' : ""}
@@ -649,6 +650,7 @@ function edInspector(c, d) {
   $("#edLay").onchange = async () => { const lay = $("#edLay").value; if (!lay) return;
     try { await api(`/api/clips/${ed.rootId}/layout`, { method: "POST", body: { layout: lay } }); toast("A new version in this layout is being made."); pollJobs(); } catch (err) { toast(err.message, true); } };
   if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
+  fxInspector(ed.rootId);
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
 }
 
@@ -806,6 +808,34 @@ const soundOn = () => { try { return localStorage.getItem("cs_sound") === "1"; }
 $("#soundOn").checked = soundOn();
 $("#soundOn").onchange = () => { try { localStorage.setItem("cs_sound", $("#soundOn").checked ? "1" : "0"); } catch {} markSaved("Saved"); };
 $("#soundTest").onclick = chime;
+
+// ---------- Clip style (viral edit effects) ----------
+async function loadFx() {
+  let d; try { d = await api("/api/viralfx"); } catch { return; }
+  const s = d.settings;
+  $("#fxList").innerHTML = Object.entries(d.names).map(([k, n]) => `<label class="check fxrow"><input type="checkbox" data-fx="${k}" ${s[k] ? "checked" : ""}> ${esc(n)}${k === "fx_voice" ? ' <span class="muted small">(off by default; clips with it are labelled)</span>' : ""}</label>`).join("");
+  $("#fxMusicDir").value = s.fx_music_dir || ""; $("#fxSfxDir").value = s.fx_sfx_dir || ""; $("#fxMusicDb").value = s.fx_music_db;
+  $("#fxVoiceKind").innerHTML = Object.entries(d.voices).map(([k, n]) => `<option value="${k}" ${s.fx_voice_kind === k ? "selected" : ""}>${esc(n)}</option>`).join("");
+}
+$("#fxSave").onclick = async () => {
+  const b = { fx_music_dir: $("#fxMusicDir").value, fx_sfx_dir: $("#fxSfxDir").value, fx_music_db: Number($("#fxMusicDb").value), fx_voice_kind: $("#fxVoiceKind").value };
+  $$("#fxList [data-fx]").forEach((x) => (b[x.dataset.fx] = x.checked));
+  try { await api("/api/viralfx", { method: "PUT", body: b }); $("#fxMsg").className = "msg small"; $("#fxMsg").textContent = "Saved. New captions use these effects."; markSaved(); }
+  catch (err) { $("#fxMsg").className = "err small"; $("#fxMsg").textContent = err.message; }
+};
+async function fxInspector(rootId) {
+  const box = document.querySelector("#edFx"); if (!box) return;
+  let g, c;
+  try { [g, c] = await Promise.all([api("/api/viralfx"), api(`/api/clips/${rootId}/fx`)]); } catch { return; }
+  const own = c.fx || {};
+  box.innerHTML = Object.entries(g.names).map(([k, n]) => `<label class="check small fxrow"><input type="checkbox" data-cfx="${k}" ${(k in own ? own[k] : g.settings[k]) ? "checked" : ""}> ${esc(n)}</label>`).join("")
+    + (c.used && c.used.length ? `<p class="muted small">Used in the current version: ${esc(c.used.join(", "))}</p>` : "")
+    + '<p class="muted small">Changes apply the next time captions are made for this clip (Captions button or a re-render).</p>';
+  box.querySelectorAll("[data-cfx]").forEach((x) => (x.onchange = async () => {
+    const b = {}; box.querySelectorAll("[data-cfx]").forEach((y) => (b[y.dataset.cfx] = y.checked));
+    try { await api(`/api/clips/${rootId}/fx`, { method: "PUT", body: b }); markSaved(); } catch (err) { toast(err.message, true); }
+  }));
+}
 
 // ---------- Home ----------
 function setAdv(open) {
@@ -1553,7 +1583,7 @@ function clipCard(c) {
     <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}</div>
     <h3 class="cardtitle">${esc(c.title || c.name)}</h3>
     <p class="cardline"><b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""}${c.duration != null ? ` · ${Math.round(c.duration)} s` : ""}</p>
-    <div class="row tight capline"><span class="scorew ${sw.cls}" title="How likely this moment is to do well (score ${sw.n ?? "not measured"} of 100)">${esc(sw.text)}</span>${status}${capBadge}</div>
+    <div class="row tight capline">${(c.cap && c.cap.voice_effect) || c.voice_effect ? '<span class="tag state-skipped" title="A voice effect was used on one line">VOICE FX</span>' : ""}<span class="scorew ${sw.cls}" title="How likely this moment is to do well (score ${sw.n ?? "not measured"} of 100)">${esc(sw.text)}</span>${status}${capBadge}</div>
     <div class="actions mainacts">
       ${ls.k === "new" ? '<button class="btn small primary postit" type="button">Post it</button><button class="btn small skipit" type="button">Skip</button>'
         : ls.k === "line" ? '<button class="linkbtn unlinebtn" type="button">Remove from posting line</button>'

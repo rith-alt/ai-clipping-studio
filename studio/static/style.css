@@ -667,3 +667,6 @@ img { content-visibility: auto; }
 .ed-extra { min-height: 18px; padding: 2px 2px 0; } .ed-extra span { color: var(--gold-soft); }
 .tl-hover .thumb.outside { background-image: none !important; background: repeating-linear-gradient(135deg, #1f1f1f 0 6px, #171717 6px 12px); }
 .ed-preview video { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; max-width: none; max-height: none; object-fit: contain; }
+
+.fxlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; margin-bottom: 10px; }
+.inspector .fxlist { grid-template-columns: 1fr; } .fxrow { margin: 0; }

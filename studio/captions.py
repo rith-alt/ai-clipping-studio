@@ -166,6 +166,10 @@ def caption_job(worker, jid, p):
     ch_style = channels.style((store.family_root(c) or c).get("channel"), look=viral.look_of_clip(c))
     if ch_style:
         cfg = {**cfg, **ch_style["captions"]}          # this clip's channel look (font, colours, size, words)
+    import viralfx
+    _fx = viralfx.settings((json.loads(src.with_suffix(".info.json").read_text("utf-8")).get("fx")
+                            if src.with_suffix(".info.json").exists() else None))
+    cfg = {**cfg, "fx_keywords": _fx["fx_keywords"], "fx_emoji": _fx["fx_emoji"], "fx_key_extra": sorted(viralfx.learned_key_words())}
     need = max(cfg["caption_min_free_mb"], MODEL_NEED_MB.get(model.name, 500)) * 1e6
     low = wait_for_ram(worker, jid, need, "listening")
     if low is not None:
@@ -183,7 +187,10 @@ def caption_job(worker, jid, p):
     try:
         t0 = time.time()
         worker.step(jid, "Taking the audio out of the clip...")
-        code, lines = worker.run(jid, ["ffmpeg", "-n", "-loglevel", "error", "-i", src, "-vn", "-ac", "1",
+        import viralfx
+        fx = viralfx.settings(info.get("fx"))           # Settings > Clip style, or this clip's own choices
+        af = ["-af", viralfx.denoise_af()] if fx["fx_denoise"] else []   # only the audio whisper hears
+        code, lines = worker.run(jid, ["ffmpeg", "-n", "-loglevel", "error", "-i", src, "-vn", *af, "-ac", "1",
                                        "-ar", "16000", "-c:a", "pcm_s16le", wav], step="Audio: ")
         if code != 0 or not wav.exists():
             raise jobs.Fail("Could not read the clip's audio (does it have sound?). " + jobs.last_error(lines))
@@ -287,11 +294,20 @@ def caption_job(worker, jid, p):
         import captions_v2
         fdir = captions_v2.fontsdir_arg(src.parent)  # fonts in studio\fonts, not installed in Windows
         vf = f"ass={ass.name}" + (f":fontsdir={fdir}" if fdir else "")
-        code, lines = worker.run(jid, ["ffmpeg", "-n", "-loglevel", "error", "-i", src.name, "-vf",
-                                       vf, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
-                                       "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "4",
-                                       "-c:a", "copy", "-movflags", "+faststart", tmp.name],
-                                 cwd=src.parent, step="Burning: ")
+        fxp = viralfx.plan(src, words, info, dur, info.get("fx"), seed=str(c["id"]))
+        extra_in = [x for f in fxp["inputs"] for x in ("-i", str(f))]
+        if fxp["vf"] or fxp["afilter"]:                 # viral effects: zoom/shake before the captions, sound mixed
+            graph = f"[0:v]{fxp['vf'] + ',' if fxp['vf'] else ''}{vf}[v]" + (";" + fxp["afilter"] if fxp["afilter"] else "")
+            amap = ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] if fxp["afilter"] else ["-map", "0:a:0?", "-c:a", "copy"]
+            cmd = ["ffmpeg", "-n", "-loglevel", "error", "-i", src.name, *extra_in, "-filter_complex", graph,
+                   "-map", "[v]", *amap, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                   "-threads", "4", "-movflags", "+faststart", tmp.name]
+        else:
+            cmd = ["ffmpeg", "-n", "-loglevel", "error", "-i", src.name, "-vf",
+                   vf, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
+                   "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "4",
+                   "-c:a", "copy", "-movflags", "+faststart", tmp.name]
+        code, lines = worker.run(jid, cmd, cwd=src.parent, step="Burning: ")
         if code != 0 or not tmp.exists():
             tmp.unlink(missing_ok=True)
             raise jobs.Fail("Burning the captions failed. " + jobs.last_error(lines))
@@ -315,6 +331,8 @@ def caption_job(worker, jid, p):
            "seconds_listen": round(t_listen, 1), "seconds_burn": round(t_burn, 1),
            "transcript_file": tfile.name, "settings": cfg, "position_y": cfg.get("caption_y") or CAPTION_Y,
            "channel_style": ch_style["name"] if ch_style else None, "engine": engine_info,
+           "effects": fxp["used"], "effect_moments": fxp["moments"], "denoised_for_captions": bool(fx["fx_denoise"]),
+           "voice_effect": any(u.startswith("voice effect") for u in fxp["used"]),
            "note": "Automatic speech recognition: check the words before posting."}
     info2 = {**info, "captions": cap, "captioned_from": src.name, "review": "needs_review",
              "made_at": datetime.now().isoformat(timespec="seconds")}
