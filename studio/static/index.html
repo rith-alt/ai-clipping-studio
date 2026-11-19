@@ -113,8 +113,18 @@
           tick "Permission confirmed" on their card. Removing someone never deletes their clips.</p></div>
         <div class="row nomargin"><input id="sSearch" placeholder="Search" class="w10">
           <select id="sSort"><option value="slot">Order added</option><option value="name">Name A-Z</option><option value="live">LIVE first</option><option value="perm">Permission first</option></select>
-          <button id="addStreamer" class="btn primary">+ Add streamer</button>
+          <button id="addStreamer" class="btn" title="Fill in every detail yourself">+ Add by hand</button>
           <button id="checkLive" class="btn" title="Asks Twitch who is streaming right now">Who is live?</button></div>
+      </div>
+      <div class="card linkbox">
+        <h2>Add a link or a name</h2>
+        <p class="explain">Twitch or YouTube: a streamer's name, their channel, a past stream, a live stream or one video.
+          The studio works out what it is.</p>
+        <form id="lbForm" class="row nomargin lbrow">
+          <input id="lbText" class="grow" autocomplete="off" placeholder="e.g.  ishowspeed   ·   twitch.tv/videos/123456789   ·   youtube.com/watch?v=...">
+          <button id="lbCheck" class="btn primary" type="submit">Check</button>
+        </form>
+        <div id="lbResult" class="lbresult"></div>
       </div>
       <p id="liveInfo" class="muted small"></p>
       <div id="streamerGrid" class="grid"></div>

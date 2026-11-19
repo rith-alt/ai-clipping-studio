@@ -209,6 +209,43 @@ $("#showAdv").onchange = () => $("#page-settings").classList.toggle("showadv", $
 $("#openWelcome").onclick = () => openWelcome();
 initSettings();
 
+// ---------- one box for every source ----------
+let lbInfo = null;
+async function lbCheck() {
+  const text = $("#lbText").value.trim(), box = $("#lbResult");
+  if (!text) { box.innerHTML = '<p class="muted">Paste a link or type a name first.</p>'; return; }
+  box.innerHTML = '<div class="skel"></div><div class="skel short"></div>';
+  try { lbInfo = await api("/api/link/check", { method: "POST", body: { text } }); }
+  catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; lbInfo = null; return; }
+  const i = lbInfo, s = i.streamer;
+  let h = `<p class="lbwhat">This is <b>${esc(i.what)}</b>. The studio ${esc(i.does)}.</p>`;
+  if (i.needs.length) h += `<p class="warn-text small">Needs: ${i.needs.map(esc).join("; ")}. Run ClipStudio-Setup.bat again or see Tools check.</p>`;
+  if (i.action === "already") h += `<p class="okline">${esc(s.name)} is already on your list${s.permission ? "" : " (tick Permission confirmed on their card)"}.</p>`;
+  else if (i.action === "add") h += `<label class="check"><input type="checkbox" id="lbPerm"> I have permission from this creator to clip their streams</label>
+      <div class="row nomargin"><input id="lbName" placeholder="Display name (optional)" class="w14"><button id="lbGo" class="btn primary" type="button">Add ${esc(i.name || "creator")}</button></div>`;
+  else if (s && !s.permission) h += `<p class="warn-text">This belongs to ${esc(s.name)}, but "Permission confirmed" is not ticked on their card yet.</p>`;
+  else if (s) h += `<p>From <b>${esc(s.name)}</b>.</p><button id="lbGo" class="btn primary" type="button">Clip it</button>`;
+  else if (i.choices.length) h += `<div class="row nomargin"><label class="inline">Whose stream is this? <select id="lbSlot">${i.choices.map((c) => `<option value="${c.slot}">${esc(c.name)}</option>`).join("")}</select></label>
+      <button id="lbGo" class="btn primary" type="button">Clip it</button></div>`;
+  else h += `<p class="warn-text">First add this creator (paste their channel link or name here and tick permission), then paste this link again.</p>`;
+  box.innerHTML = `<div class="lbcard">${h}<p id="lbMsg" class="small"></p></div>`;
+  const go = $("#lbGo");
+  if (go) go.onclick = async () => {
+    go.disabled = true; go.classList.add("loadingbtn");
+    try {
+      const r = await api("/api/link/go", { method: "POST", body: { text, permission: $("#lbPerm") ? $("#lbPerm").checked : false,
+        display_name: $("#lbName") ? $("#lbName").value : "", slot: $("#lbSlot") ? $("#lbSlot").value : null } });
+      toast(r.message); $("#lbMsg").className = "okline small"; $("#lbMsg").textContent = r.message;
+      if (r.done === "added") { $("#lbText").value = ""; loadStreamers(true); }
+      if (r.job_id) pollJobs();
+    } catch (err) { $("#lbMsg").className = "err small"; $("#lbMsg").textContent = err.message; }
+    go.disabled = false; go.classList.remove("loadingbtn");
+  };
+}
+$("#lbForm").addEventListener("submit", (e) => { e.preventDefault(); lbCheck(); });
+$("#lbText").addEventListener("paste", () => setTimeout(lbCheck, 50));
+function openLinkBox() { go("streamers"); setTimeout(() => { $("#lbText").focus(); $("#lbText").scrollIntoView({ block: "center" }); }, 250); }
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
@@ -272,8 +309,7 @@ async function homeFix(f, btn) {
 $$(".bigbtn").forEach((b) => (b.onclick = () => {
   const a = b.dataset.act;
   if (a === "review") go("review");
-  if (a === "clipone") go("vod");
-  if (a === "addstreamer") { go("streamers"); setTimeout(() => $("#addStreamer").click(), 300); }
+  if (a === "clipone" || a === "addstreamer") openLinkBox();
 }));
 
 // ---------- Ready to post ----------

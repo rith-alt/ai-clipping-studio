@@ -1762,6 +1762,64 @@ def home_summary():
               welcome_done=bool(store.get_setting("welcome_done", False)))
 
 
+# ---------------- one box for every source (Part 2) ----------------
+def _link_info(text):
+    import linkkind
+    info = linkkind.refine(linkkind.classify(text), sources.YTDLP)
+    s = linkkind.match_streamer(info)
+    info["streamer"] = ({"slot": s["slot"], "name": s.get("display_name") or s["username"], "username": s["username"],
+                         "permission": bool(s["permission"]), "archived": bool(s.get("archived"))} if s else None)
+    t = info["type"]
+    info["action"] = {"twitch_channel": "add", "youtube_channel": "add", "twitch_vod": "find",
+                      "youtube_video": "video", "youtube_live": "ytlive"}[t]
+    if info["action"] == "add" and s:
+        info["action"] = "already"
+    want = "twitch" if t == "twitch_vod" else "youtube"
+    info["choices"] = [{"slot": x["slot"], "name": x.get("display_name") or x["username"]}
+                       for x in store.all_streamers() if x.get("username") and x["permission"] and not x.get("archived")
+                       and (x.get("platform") or "twitch") == want] if info["action"] in ("find", "video", "ytlive") else []
+    info["needs"] = []
+    if info["action"] == "video" and not sources.YTDLP.exists():
+        info["needs"].append("yt-dlp (the YouTube download helper) is not on this PC yet")
+    if info["action"] == "ytlive" and not shutil.which("streamlink"):
+        info["needs"].append("Streamlink (the live recorder) is not on this PC yet")
+    return info
+
+
+@app.post("/api/link/check")
+def link_check():
+    return ok(**_link_info(str(body().get("text") or "")))
+
+
+@app.post("/api/link/go")
+def link_go():
+    d = body()
+    info = _link_info(str(d.get("text") or ""))
+    act = info["action"]
+    if act == "already":
+        return ok(done="already", message=f"{info['streamer']['name']} is already on your list.")
+    if act == "add":
+        if not d.get("permission"):
+            raise store.Bad("Tick 'I have permission' first. Nothing is clipped from anyone without permission.")
+        src = info.get("name") if info["type"] == "twitch_channel" else (info.get("source") or info.get("name"))
+        name, f = streamer_fields({"platform": info["platform"], "input": src, "permission": True,
+                                   "display_name": str(d.get("display_name") or "")})
+        slot = store.add_streamer(name, f.pop("permission"), f.pop("note"), f.pop("language"), **f)
+        store.log_recovery("job", f"Streamer added from the link box: {name} ({store.PLATFORMS[f['platform']]}).", name)
+        return ok(done="added", slot=slot, message=f"{name} was added. The studio watches them from now on.")
+    slot = (info["streamer"] or {}).get("slot") or d.get("slot")
+    name = streamer_for(slot)                        # checks permission + archive
+    if act == "find":
+        jid = worker.submit("find", f"Find moments: {name} VOD {info['vod']}",
+                            {"streamer": name, "vod": info["vod"], "settings": store.clip_defaults(), "confirm": False})
+        return ok(done="queued", job_id=jid, message="Finding the best moments of this past stream...")
+    p = sources.parse_request({"streamer": name, "kind": "youtube" if act == "video" else "ytlive",
+                               "source": info["source"], "top": d.get("top") or 5, "minutes": d.get("minutes") or 60})
+    title = "Clip from YouTube video" if act == "video" else "Record + clip YouTube live"
+    jid = worker.submit("clip_video", f"{title}: {p['streamer']} ({p['source'][-40:]})", p)
+    return ok(done="queued", job_id=jid, message="Added to the queue. New clips show up under Review.")
+
+
 FAIL_WHAT = {"caption": "get captions", "upload_copy": "get an upload copy", "channel_remake": "be re-rendered",
              "layout": "get a new layout", "postpack": "get a post pack", "live_clip": "be cut from the live stream"}
 

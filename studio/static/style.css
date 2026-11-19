@@ -339,3 +339,15 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .loadline::before { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #666; }
 .loadline.free::before { background: var(--green); } .loadline.working::before { background: var(--blue); }
 .loadline.busy { color: #fcd34d; } .loadline.busy::before { background: var(--amber); }
+
+/* link box */
+.linkbox { border-color: #8b5cf655; background: linear-gradient(135deg, #8b5cf614, #3b82f60c), var(--card); }
+.lbrow input { font-size: 16px; padding: 12px 14px; }
+.lbresult { margin-top: 12px; } .lbcard { animation: rise .25s ease both; }
+.lbwhat { font-size: 16px; margin: 0 0 10px; }
+.w14 { width: 14em; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.skel { height: 14px; border-radius: 6px; margin: 8px 0; background: linear-gradient(90deg, #1d1d2a 25%, #2a2a3d 50%, #1d1d2a 75%);
+  background-size: 200% 100%; animation: shimmer 1.2s linear infinite; } .skel.short { width: 55%; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.loadingbtn { opacity: .7; cursor: progress; }
