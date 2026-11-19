@@ -528,6 +528,15 @@ def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, pick=
             extra = {"comment_prompt": pm["comment_prompt"], "rows": pm.get("rows"), **(extra or {})}
         except Exception as e:
             print(f"[layout] auto pick failed, old rules used: {e}")
+    if pick and pick.get("layout") == "face" and source:
+        try:
+            import facefollow                   # chosen for THIS clip: talking head / two people
+            args, info = facefollow.for_streamer(name, hook, style, source, start, dur, prof)
+            info["layout_pick"] = pick
+            return args, info
+        except Exception as e:
+            print(f"[layout] face-follow failed, normal rules used: {e}")
+            pick = None
     if prof and prof.get("layout") == "face" and not (style or {}).get("layout") and not pick:
         try:
             import facefollow                   # talking / vlog creators: crop follows the face

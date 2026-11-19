@@ -152,7 +152,7 @@ $$("[data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
 // ---------- Settings: tabs, one-line hints, advanced numbers hidden ----------
 const SET_TAB = { "Welcome guide": "general", "Start with Windows": "general", "Change password": "general",
   "Default clip settings": "clips", "Clip length": "clips", "Clip layout": "clips", "Headline (first 3 seconds)": "clips", "Live clipping": "clips",
-  "Captions": "captions", "Words for other languages (Hindi / Hinglish)": "captions",
+  "Captions": "captions", "Moment words": "advanced",
   "Channels": "posting", "Updates": "updates", "Headline library": "advanced", "PC limits": "advanced", "Tools check": "advanced" };
 const SET_EXPLAIN = { "Start with Windows": "Open the studio by itself when you turn on your PC.",
   "Change password": "The password you type to open the studio.",
@@ -162,7 +162,7 @@ const SET_EXPLAIN = { "Start with Windows": "Open the studio by itself when you 
   "Headline (first 3 seconds)": "The big text at the top of a clip that makes people stop scrolling.",
   "Live clipping": "When a live stream gets a clip: how excited chat must be, and where recordings are saved.",
   "Captions": "The words on screen that show what the streamer says.",
-  "Words for other languages (Hindi / Hinglish)": "Extra words the studio listens for in other languages.",
+  "Moment words": "Words that mark an exciting or funny moment. Learned by itself; editing is optional.",
   "Channels": "Themes for your posting accounts (for example \"Funny moments\" or \"Highlights\"): each has its own look, titles and hashtags.",
   "Updates": "Get new versions of the studio.", "Headline library": "Your own list of headlines the studio can use.",
   "PC limits": "How much of your PC the studio may use, so it stays smooth.", "Tools check": "Which helper programs this PC has." };
@@ -725,7 +725,7 @@ $("#rescoreBtn").onclick = async () => {
   try { await api("/api/clips/rescore", { method: "POST" }); toast("Re-scoring all clips (one at a time). The Library re-sorts when you press Refresh."); pollJobs(); }
   catch (err) { toast(err.message, true); }
 };
-const PW_LAYOUTS = { reaction: "Reaction", spectacle: "Spectacle", cinematic: "Cinematic", blur: "Blurred", centretop: "Centre-top", viral: "Viral", split: "Split 40/60" };
+const PW_LAYOUTS = { reaction: "Reaction", spectacle: "Spectacle", cinematic: "Cinematic", blur: "Blurred", centretop: "Centre-top", viral: "Viral", split: "Split 40/60", face: "Face-follow" };
 function pwBox(c) {
   const p = c.pw;
   const lp = c.layout_pick, sug = p && p.layout_pick;
@@ -1483,7 +1483,7 @@ $("#pwForm").addEventListener("submit", async (e) => {
 // ---------- clip layout settings ----------
 const LAYOUT_NAMES = { split: "Split", blur: "Blurred", centre: "Centre crop", viral: "Viral", viral_full: "Viral (full frame)",
   reaction: "Reaction", spectacle: "Spectacle", cinematic: "Cinematic", blur2: "Blurred", centretop: "Centre-top", face: "Face-follow" };
-const LAYOUT_KEYS = ["layout", "split_top_pct", "gameplay", "hook_pos"];
+const LAYOUT_KEYS = ["layout_auto", "layout", "split_top_pct", "gameplay", "hook_pos"];
 async function loadLayout() {
   const d = await api("/api/layout").catch((e) => toast(e.message, true));
   if (!d) return;
@@ -1877,7 +1877,12 @@ document.addEventListener("click", async (ev) => {
 async function loadWords() {
   const d = await api("/api/wordlists").catch(() => null);
   if (!d) return;
-  $("#wordLists").innerHTML = Object.entries(d.lists).map(([k, v]) => `<label>${esc(d.names[k])} <textarea class="wl" data-k="${k}" rows="2">${esc(v)}</textarea></label>`).join("");
+  $("#wordLists").innerHTML = Object.entries(d.lists).map(([k, v]) => `<label>Your own list: ${esc(d.names[k])} <textarea class="wl" data-k="${k}" rows="2">${esc(v)}</textarea></label>`).join("");
+  const L = d.learned || {};
+  $("#wordLearned").innerHTML = L.updated
+    ? `<p><b>Learned from your clips</b> (${L.from_good} strong vs ${L.from_weak} weak moments, ${new Date(L.updated * 1000).toLocaleString()}):<br>
+       Excitement: ${esc((L.excite || []).join(", ") || "none yet")}<br>Laughter: ${esc((L.laugh || []).join(", ") || "none yet")}</p>`
+    : '<p class="muted">Nothing learned yet: the studio learns after it has a few scored clips.</p>';
 }
 $("#wordSave")?.addEventListener("click", async () => {
   const b = {}; $$("#wordLists .wl").forEach((t) => (b[t.dataset.k] = t.value));

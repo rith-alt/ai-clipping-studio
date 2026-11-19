@@ -59,6 +59,7 @@ PORT = int(os.environ.get("CLIPSTUDIO_PORT", "8765"))
 APP_ID = "ai-clipping-studio"
 
 store.init()
+store.roman_default_v1()       # Hindi / Telugu captions in English letters by default (once)
 channels.init_db()
 try:
     import hooks_v4
@@ -332,7 +333,7 @@ def streamer_fields(d, slot=None):
             raise store.Bad("Unknown default channel.")
         if not channels.channel(ch):
             raise store.Bad("Unknown default channel.")
-    cout = str(d.get("caption_output") or "original")
+    cout = str(d.get("caption_output") or "roman")
     if cout not in store.CAPTION_OUTPUTS:
         raise store.Bad("Unknown caption output.")
     cmodel = str(d.get("caption_model") or "")
@@ -861,7 +862,8 @@ def layoutprof_img(slot, which):
 @app.get("/api/wordlists")
 def get_wordlists():
     import wordlists
-    return ok(lists=wordlists.all_lists(), names=wordlists.NAMES)
+    return ok(lists=wordlists.all_lists(), names=wordlists.NAMES, learned=wordlists.learned(),
+              builtin=wordlists.BUILTIN)
 
 
 @app.put("/api/wordlists")
@@ -1514,13 +1516,17 @@ def put_live_settings():
 @app.get("/api/layout")
 def get_layout():
     cfg = store.layout_settings()
-    return ok(settings={**cfg, "split_top_pct": round(cfg["split_top"] * 100, 1)}, top_px=layout.top_px(cfg),
+    return ok(settings={**cfg, "split_top_pct": round(cfg["split_top"] * 100, 1),
+                        "layout_auto": "auto" if layout.auto_on() else "manual"}, top_px=layout.top_px(cfg),
               width=layout.W, height=layout.H)
 
 
 @app.put("/api/layout")
 def put_layout():
-    for k, v in store.parse_layout_settings(body()).items():
+    d = body()
+    if "layout_auto" in d:
+        store.set_setting("layout_auto", d.get("layout_auto") != "manual")
+    for k, v in store.parse_layout_settings(d).items():
         store.set_setting(k, v)
     return ok()
 
@@ -1986,6 +1992,8 @@ def main():
     avod.start()                              # Auto VOD: continues a VOD that was half-way
     cardthumbs.start()                        # small Library thumbnails, one at a time, when RAM is free
     bfill.start()                             # captions for older clips, only when the PC is idle
+    import wordlists
+    wordlists.start_learning()                # moment words learned from your own strong clips (every 6 h)
     if not store.get_setting("channels_v1") and not store.open_jobs("channel_sort"):
         worker.submit("channel_sort", "Suggest channels for existing clips", {}, prio=jobs.LOW)
     threading.Thread(target=update_watch, daemon=True, name="update-watch").start()

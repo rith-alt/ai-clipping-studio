@@ -479,12 +479,36 @@ def comment_prompt(sig, f, line=None, channel=None):
 
 # ===================== layout choice =====================
 LAYOUTS = {"reaction": "Reaction", "spectacle": "Spectacle", "cinematic": "Cinematic", "blur": "Blurred",
-           "centretop": "Centre-top", "viral": "Viral", "split": "Split 40/60"}
+           "centretop": "Centre-top", "viral": "Viral", "split": "Split 40/60", "face": "Face-follow"}
 
 
-def pick_layout(sig, pic_src, face_ok, sp, streamer_default=None, channel=None, letterbox=False, gaming=True):
-    """(layout, reason). The clip's own signals first; nothing clear -> the streamer's default; gaming streamer with a
+def people(source, start, dur):
+    """Who is in the picture: share of samples with one BIG face (talking head, vlog, podcast) and with two faces.
+    YuNet on 2 small frames per second (light). None if it cannot be measured."""
+    try:
+        import facefollow
+        smp = facefollow.sample_faces(source, start, min(dur, 20.0))
+    except Exception:
+        return None
+    if not smp:
+        return None
+    big = sum(1 for _, fs in smp if fs and fs[0][3] >= 0.18) / len(smp)
+    two = sum(1 for _, fs in smp if len([f for f in fs if f[3] >= 0.10]) >= 2) / len(smp)
+    anyf = sum(1 for _, fs in smp if fs) / len(smp)
+    return {"big_face": round(big, 2), "two_people": round(two, 2), "any_face": round(anyf, 2), "samples": len(smp)}
+
+
+def pick_layout(sig, pic_src, face_ok, sp, streamer_default=None, channel=None, letterbox=False, gaming=True,
+                ppl=None):
+    """(layout, reason). Who is in the picture first (talking head / two people without a webcam box -> the crop
+    follows the face), then the clip's own signals; nothing clear -> the streamer's default; gaming streamer with a
     usable facecam -> Split 40/60; no usable facecam -> Cinematic (or Blurred when the action is wide)."""
+    if ppl and not face_ok:
+        if ppl.get("two_people", 0) >= 0.5:
+            return "face", f"two people on screen in {ppl['two_people']:.0%} of the moment: one face per half"
+        if ppl.get("big_face", 0) >= 0.5:
+            return "face", (f"a talking head: a big face in {ppl['big_face']:.0%} of the moment and no webcam box, "
+                            "so the crop follows the face")
     laugh, speech_on = sig["laugh"]["on"], sig["speech"]["on"]
     pay = sig["payoff"].get("value")
     mot =sig["picture"]["value"] or 0
@@ -550,12 +574,13 @@ def plan_moment(source, start, dur, streamer, f=None, words=None, loud=None, cha
     score, label, reasons, reject, n = score_from(sig, pic, dur, bool(words), kind)
     line = best_line(words, peak, aud) if words else None
     face_ok = bool(face) and not face.get("flag")
+    ppl = people(source, start, dur) if not face_ok else None
     lay, why = pick_layout(sig, pic, face_ok, sp, streamer_layout_default(streamer), channel,
-                           gaming=kind == "gaming")
+                           gaming=kind == "gaming", ppl=ppl)
     return {"rows": (pic or {}).get("rows"),
             "score": score, "label": label, "rejected": reject, "signals_on": n, "words_known": bool(words),
             "signals": sig, "reasons": reasons, "best_line": line, "comment_prompt": comment_prompt(sig, f, line, channel),
-            "layout": lay, "why": why, "picture": {k: v for k, v in (pic or {}).items() if k != "series"},
+            "layout": lay, "why": why, "people": ppl, "picture": {k: v for k, v in (pic or {}).items() if k != "series"},
             "seconds": round(time.time() - t0, 1)}
 
 

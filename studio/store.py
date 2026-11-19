@@ -298,8 +298,8 @@ def streamer_by_name(username):
 STREAMER_EXTRA = ("platform", "display_name", "content_type", "default_channel", "source", "caption_output",
                   "caption_model", "quality_cap", "layout_default")
 QUALITY_CAPS = {"": "No cap (Settings quality)", "720p": "Max 720p", "480p": "Max 480p"}
-CAPTION_OUTPUTS = {"original": "Original script (as whisper writes it)", "roman": "Roman letters (Hinglish style)",
-                   "english": "English translation (whisper translate)"}
+CAPTION_OUTPUTS = {"roman": "English letters (recommended): bhai kya scene hai", "original": "Native script (as spoken)",
+                   "english": "English translation"}
 CAPTION_MODEL_CHOICES = {"": "Default (Settings)", "base": "base (148 MB, light)", "small": "small (488 MB, ~1 GB RAM)",
                          "medium": "medium (1.5 GB, strong PC only)", "large-v3-turbo": "large-v3-turbo (1.6 GB, strong PC only)"}
 
@@ -367,9 +367,20 @@ def streamer_content_type(username):
     return (r.get("content_type") if r else None) or "gaming"
 
 
+def roman_default_v1():
+    """Once: Hindi/Hinglish/Marathi/Telugu streamers that still had the old default (native script) get English
+    letters, the way people type. English streamers are not affected (it only applies to those scripts)."""
+    with connect() as con:
+        if con.execute("SELECT value FROM settings WHERE key='roman_default_v1'").fetchone():
+            return
+        con.execute("UPDATE streamers SET caption_output='roman' WHERE caption_output='original' "
+                    "AND language IN ('hi', 'hinglish', 'mr', 'te')")
+        con.execute("INSERT OR REPLACE INTO settings VALUES ('roman_default_v1', 'true')")
+
+
 def streamer_caption_prefs(username):
     r = streamer_by_name(username) or {}
-    return {"output": r.get("caption_output") or "original", "model": r.get("caption_model") or ""}
+    return {"output": r.get("caption_output") or "roman", "model": r.get("caption_model") or ""}
 
 
 def streamer_language(username):

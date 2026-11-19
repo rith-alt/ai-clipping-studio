@@ -449,7 +449,10 @@
       </form>
       <form id="layoutForm" class="card">
         <h2>Clip layout</h2>
-        <div class="row">
+        <label>How the layout is chosen <select name="layout_auto">
+          <option value="auto">Automatic (recommended): every clip is looked at (webcam? talking head? two people? full-screen game?)</option>
+          <option value="manual">I choose (the settings below)</option></select></label>
+        <div class="row adv">
           <label>Layout <select name="layout">
             <option value="split">Split: streamer's camera on top, game below</option>
             <option value="blur">Blurred: whole gameplay over a blurred background</option>
@@ -462,7 +465,7 @@
             <option value="divider">On the divider line (covers no gameplay)</option>
             <option value="facecam_top">Top of the facecam</option></select></label>
         </div>
-        <p class="muted small">Split needs a facecam box for each streamer (Streamers page, "Facecam box" button). A streamer without one gets the Blurred layout, and the clip says so. Nothing is ever stretched. The lower-middle area is kept free for captions (later stage).</p>
+        <p class="muted small adv">Split needs a facecam box for each streamer (Streamers page, "Facecam box" button). A streamer without one gets the Blurred layout, and the clip says so. Nothing is ever stretched. The lower-middle area is kept free for captions (later stage).</p>
         <div class="row end"><span id="layoutMsg" class="msg"></span><button class="btn primary">Save</button></div>
       </form>
       <form id="capForm" class="card">
@@ -519,9 +522,11 @@
         <div class="row end"><span id="hookMsg" class="msg"></span><button class="btn primary">Save</button></div>
       </form>
       <div id="wordCard" class="card">
-        <h2>Words for other languages (Hindi / Hinglish)</h2>
-        <p class="small muted">Used by the channel score and the hook grounding, in chat and in the transcript. Words separated by
-          spaces (use _ inside a phrase). These are starting guesses written by an AI: please improve them.</p>
+        <h2>Moment words</h2>
+        <p class="small muted">Words that show a moment is exciting, funny or a tip, in chat and in what is said. The studio
+          uses built-in lists (English, Hindi/Hinglish, Telugu) PLUS words it learns from your own best clips (every 6 hours).
+          You only need to change this if you want to: words separated by spaces (use _ inside a phrase).</p>
+        <div id="wordLearned" class="small"></div>
         <div id="wordLists"></div>
         <div class="row end"><span id="wordMsg" class="msg"></span><button id="wordSave" class="btn primary" type="button">Save lists</button></div>
       </div>
