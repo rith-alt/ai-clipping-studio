@@ -659,3 +659,11 @@ img { content-visibility: auto; }
 .scard .row.end .btn.primary, #page-settings .card .row.end .btn.primary { color: var(--gold); background: var(--btn); border: 1px solid rgb(var(--accent-rgb) / .5); font-weight: 600; }
 .scard .row.end .btn.primary:hover, #page-settings .card .row.end .btn.primary:hover { background: rgb(var(--accent-rgb) / .12); color: var(--gold-soft); }
 .btn.danger { background: rgb(var(--rose-rgb) / .14); border-color: rgb(var(--rose-rgb) / .5); color: var(--rose); }
+
+/* timeline room before / after the clip (from the recording) */
+.tl-pad { position: absolute; top: 30px; height: calc(100% - 36px); pointer-events: none; border-radius: 8px;
+  background: repeating-linear-gradient(135deg, rgb(255 255 255 / .035) 0 6px, transparent 6px 12px); border: 1px dashed var(--line-strong); }
+.tl-pad.l { left: 0; } .tl-wave { left: 0; }
+.ed-extra { min-height: 18px; padding: 2px 2px 0; } .ed-extra span { color: var(--gold-soft); }
+.tl-hover .thumb.outside { background-image: none !important; background: repeating-linear-gradient(135deg, #1f1f1f 0 6px, #171717 6px 12px); }
+.ed-preview video { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; max-width: none; max-height: none; object-fit: contain; }

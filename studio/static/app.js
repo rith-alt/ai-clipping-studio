@@ -450,12 +450,16 @@ async function openEditor(id) {
   let d, r;
   try { d = await api(`/api/clips/${id}/postpack`); r = await api(`/api/clips/${id}/recut`); }
   catch (err) { toast(`Could not open this clip: ${err.message}`, true); go("library"); return; }
-  Object.assign(ed, { id, best: d.best_id, rootId: d.root_id, start: r.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom: 1, sel: "play" });
+  Object.assign(ed, { id, best: d.best_id, rootId: d.root_id, start: r.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom: 1, sel: "play",
+    lo: 0, hi: 0, srcEnd: r.end, srcMin: r.min, srcMax: r.max, maxLen: r.max_len });
   $("#pageTitle").textContent = `Editor · ${c.title || d.best_name}`;
   const v = edV();
   v.src = `/media/${d.best_id}`;
   v.onloadedmetadata = () => {
     ed.dur = v.duration || (r.end - r.start); ed.outT = ed.dur; $("#edDur").textContent = tc(ed.dur);
+    // room before / after the clip that still exists in the recording or VOD (at most 5 s each side)
+    ed.lo = -Math.min(5, r.min != null ? Math.max(0, r.start - r.min) : 5);
+    ed.hi = ed.dur + Math.min(5, r.max != null ? Math.max(0, r.max - r.end) : 5);
     $("#edShimmer").classList.add("hidden"); edLayout(); edRecord("Opened the clip");
   };
   v.ontimeupdate = edPlayhead;
@@ -465,21 +469,26 @@ async function openEditor(id) {
   edInspector(c, d);
   $("#edZoom").value = 1;
 }
-function pps() { return ($("#tlScroll").clientWidth * ed.zoom) / Math.max(0.1, ed.dur); }
-const t2x = (t) => t * pps(), x2t = (x) => Math.min(ed.dur, Math.max(0, x / pps()));
+function pps() { return ($("#tlScroll").clientWidth * ed.zoom) / Math.max(0.1, ed.hi - ed.lo); }
+const t2x = (t) => (t - ed.lo) * pps(), x2t = (x) => Math.min(ed.hi, Math.max(ed.lo, ed.lo + x / pps()));
 function edLayout() {
   if (!ed.dur) return;
   const w = $("#tlScroll").clientWidth * ed.zoom;
   $("#tlInner").style.width = `${w}px`;
-  $("#tlStrip").style.backgroundSize = `${w}px 100%`;
+  const x0 = t2x(0), x1 = t2x(ed.dur);                // the clip itself; the parts outside come from the recording
+  $("#tlStrip").style.left = `${x0}px`; $("#tlStrip").style.width = `${x1 - x0}px`; $("#tlStrip").style.backgroundSize = `${x1 - x0}px 100%`;
+  $("#tlWave").style.left = `${x0}px`;
+  $("#tlPadL").style.width = `${x0}px`; $("#tlPadR").style.left = `${x1}px`; $("#tlPadR").style.width = `${w - x1}px`;
+  const before = Math.max(0, -ed.inT), after = Math.max(0, ed.outT - ed.dur);
+  $("#edExtra").textContent = before || after ? `${before ? `+${before.toFixed(1)} s before` : ""}${before && after ? " and " : ""}${after ? `+${after.toFixed(1)} s after` : ""} the clip (taken from the recording when you make the cut)` : "";
   const xi = t2x(ed.inT), xo = t2x(ed.outT);
   $("#hIn").style.left = `${xi}px`; $("#hOut").style.left = `${xo}px`;
   $("#tlSel").style.left = `${xi}px`; $("#tlSel").style.width = `${xo - xi}px`;
   $("#tlDimL").style.width = `${xi}px`; $("#tlDimR").style.left = `${xo}px`;
-  $("#edIn").textContent = tc(ed.inT); $("#edOut").textContent = tc(ed.outT); $("#edLen").textContent = `${(ed.outT - ed.inT).toFixed(2)} s`;
-  const step = ed.zoom * $("#tlScroll").clientWidth / ed.dur > 60 ? 1 : ed.dur > 40 ? 5 : 2;
+  $("#edIn").textContent = (ed.inT < 0 ? "-" : "") + tc(Math.abs(ed.inT)); $("#edOut").textContent = tc(ed.outT); $("#edLen").textContent = `${(ed.outT - ed.inT).toFixed(2)} s`;
+  const span = ed.hi - ed.lo, step = ed.zoom * $("#tlScroll").clientWidth / span > 60 ? 1 : span > 40 ? 5 : 2;
   let marks = "";
-  for (let t = 0; t <= ed.dur + 0.01; t += step) marks += `<span style="left:${t2x(t)}px">${tc(t).slice(0, 5)}</span>`;
+  for (let t = Math.ceil(ed.lo / step) * step; t <= ed.hi + 0.01; t += step) marks += `<span style="left:${t2x(t)}px">${t < 0 ? "-" : ""}${tc(Math.abs(t)).slice(0, 5)}</span>`;
   $("#tlRuler").innerHTML = "";
   $("#tlRuler").insertAdjacentHTML("beforeend", marks.replace(/style="left:([\d.]+)px"/g, 'data-x="$1"'));
   $$("#tlRuler span").forEach((s) => (s.style.left = `${s.dataset.x}px`));
@@ -487,7 +496,7 @@ function edLayout() {
 }
 function edWave() {
   const cv = $("#tlWave"); if (!ed.peaks || !ed.dur) return;
-  const w = Math.min(16000, Math.round($("#tlScroll").clientWidth * ed.zoom)), h = cv.clientHeight || 48;
+  const w = Math.min(16000, Math.round(t2x(ed.dur) - t2x(0))), h = cv.clientHeight || 48;
   cv.width = w; cv.height = h; cv.style.width = `${w}px`;
   const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement);
   g.clearRect(0, 0, w, h); g.fillStyle = css.getPropertyValue("--stone").trim() || "#A49B8E"; g.globalAlpha = .55;
@@ -497,19 +506,19 @@ function edWave() {
 function edPlayhead() {
   const v = edV(); if (!ed.dur) return;
   $("#tlPlay").style.left = `${t2x(v.currentTime)}px`; $("#edTime").textContent = tc(v.currentTime);
-  if (!v.paused && v.currentTime >= ed.outT) { v.pause(); v.currentTime = ed.outT; }
+  if (!v.paused && v.currentTime >= Math.min(ed.outT, ed.dur)) { v.pause(); v.currentTime = Math.min(ed.outT, ed.dur); }
 }
 function snapT(t) {
   if (!$("#edSnap").checked) return t;
   const tol = 8 / pps();
-  for (const s of [edV().currentTime, 0, ed.dur, ed.inT, ed.outT]) if (Math.abs(t - s) < tol) return s;
+  for (const s of [edV().currentTime, 0, ed.dur, ed.lo, ed.hi, ed.inT, ed.outT]) if (Math.abs(t - s) < tol) return s;
   return t;
 }
 function edSet(which, t, label) {
   const before = { inT: ed.inT, outT: ed.outT };
   t = Math.round(t * ed.fps) / ed.fps;
-  if (which === "in") ed.inT = Math.min(Math.max(0, t), ed.outT - 1);
-  else ed.outT = Math.max(Math.min(ed.dur, t), ed.inT + 1);
+  if (which === "in") ed.inT = Math.min(Math.max(ed.lo, t), ed.outT - 1);
+  else ed.outT = Math.max(Math.min(ed.hi, t), ed.inT + 1);
   if (label && (before.inT !== ed.inT || before.outT !== ed.outT)) { ed.undo.push(before); ed.redo = []; edRecord(label); }
   edLayout(); edDraftSave();
 }
@@ -535,7 +544,7 @@ function dragHandle(el, which) {
   el.addEventListener("pointerdown", (e) => {
     e.preventDefault(); el.setPointerCapture(e.pointerId); ed.sel = which; el.focus();
     const start = { inT: ed.inT, outT: ed.outT }, box = $("#tlInner").getBoundingClientRect();
-    const move = (ev) => { const t = snapT(x2t(ev.clientX - box.left)); edSet(which, t); edV().currentTime = which === "in" ? ed.inT : ed.outT; };
+    const move = (ev) => { const t = snapT(x2t(ev.clientX - box.left)); edSet(which, t); edV().currentTime = Math.min(ed.dur, Math.max(0, which === "in" ? ed.inT : ed.outT)); };
     const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
       if (start.inT !== ed.inT || start.outT !== ed.outT) { ed.undo.push(start); ed.redo = []; edRecord(which === "in" ? "Moved the start" : "Moved the end"); } };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
@@ -546,7 +555,7 @@ dragHandle($("#hIn"), "in"); dragHandle($("#hOut"), "out");
 $("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag on the timeline moves the playhead
   if (e.target.closest(".tl-h")) return;
   const box = $("#tlInner").getBoundingClientRect(); ed.sel = "play";
-  const seek = (ev) => { edV().currentTime = snapT(x2t(ev.clientX - box.left)); edPlayhead(); };
+  const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(ev.clientX - box.left)))); edPlayhead(); };
   seek(e); const el = $("#tlInner"); el.setPointerCapture(e.pointerId);
   const up = () => { el.removeEventListener("pointermove", seek); el.removeEventListener("pointerup", up); };
   el.addEventListener("pointermove", seek); el.addEventListener("pointerup", up);
@@ -554,7 +563,8 @@ $("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag 
 $("#tlInner").addEventListener("pointermove", (e) => {            // hover preview: timecode + filmstrip frame
   const box = $("#tlInner").getBoundingClientRect(), x = e.clientX - box.left, t = x2t(x), hv = $("#tlHover");
   hv.style.left = `${x}px`; hv.querySelector(".tc").textContent = tc(t); hv.classList.add("on");
-  const th = hv.querySelector(".thumb"), k = Math.min(23, Math.floor(t / ed.dur * 24));
+  const th = hv.querySelector(".thumb"), k = Math.min(23, Math.max(0, Math.floor(t / ed.dur * 24)));
+  th.classList.toggle("outside", t < 0 || t > ed.dur);
   th.style.backgroundImage = $("#tlStrip").style.backgroundImage; th.style.backgroundSize = "2400% 100%"; th.style.backgroundPosition = `${k / 23 * 100}% 0`;
 });
 $("#tlInner").addEventListener("pointerleave", () => $("#tlHover").classList.remove("on"));
@@ -569,10 +579,11 @@ $("#edZoom").oninput = () => { ed.zoom = Number($("#edZoom").value); edLayout();
 $("#edZoomIn").onclick = () => { ed.zoom = Math.min(12, ed.zoom * 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
 $("#edZoomOut").onclick = () => { ed.zoom = Math.max(1, ed.zoom / 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
 $("#edPlay").innerHTML = "&#9654;";
-$("#edPlay").onclick = () => { const v = edV(); if (v.paused) { if (v.currentTime >= ed.outT - 0.05) v.currentTime = ed.inT; v.play(); } else v.pause(); };
+$("#edPlay").onclick = () => { const v = edV(); if (v.paused) { if (v.currentTime >= Math.min(ed.outT, ed.dur) - 0.05) v.currentTime = Math.max(0, ed.inT); v.play(); } else v.pause(); };
 $("#edBack").onclick = () => { edV().pause(); go("library"); };
 $("#edCut").onclick = async () => {
   const a = ed.start + ed.inT, b = ed.start + ed.outT, btn = $("#edCut");
+  if (ed.maxLen && b - a > ed.maxLen + 0.01) { toast(`A clip can be at most ${ed.maxLen} s long (Settings > Clip length). Make the selection a bit shorter.`, true); return; }
   btn.disabled = true;
   try { await api(`/api/clips/${ed.id}/recut`, { method: "POST", body: { start: a, end: b } });
     toast(`New cut (${(ed.outT - ed.inT).toFixed(1)} s) is being made. The old version is kept.`); markSaved("Cut queued"); pollJobs(); }
@@ -587,7 +598,7 @@ function edKeys(ev) {
   if (k === "o" || k === "O") { edSet("out", v.currentTime, "Set the end (O)"); return true; }
   if (k === "ArrowLeft" || k === "ArrowRight") {
     ev.preventDefault(); const dir = k === "ArrowLeft" ? -1 : 1;
-    if (ed.sel === "in" || ed.sel === "out") { edSet(ed.sel, (ed.sel === "in" ? ed.inT : ed.outT) + dir * f, ed.sel === "in" ? "Nudged the start" : "Nudged the end"); v.currentTime = ed.sel === "in" ? ed.inT : ed.outT; }
+    if (ed.sel === "in" || ed.sel === "out") { edSet(ed.sel, (ed.sel === "in" ? ed.inT : ed.outT) + dir * f, ed.sel === "in" ? "Nudged the start" : "Nudged the end"); v.currentTime = Math.min(ed.dur, Math.max(0, ed.sel === "in" ? ed.inT : ed.outT)); }
     else { v.pause(); v.currentTime = Math.min(ed.dur, Math.max(0, v.currentTime + dir * f)); edPlayhead(); }
     return true;
   }
