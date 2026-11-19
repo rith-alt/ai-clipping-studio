@@ -376,3 +376,50 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
   animation: pop .8s cubic-bezier(.1, .8, .3, 1) forwards; transform: rotate(var(--a)) translateX(0); }
 .burst i:nth-child(3n) { background: #22c55e; } .burst i:nth-child(3n+1) { background: #fbbf24; }
 @keyframes pop { 70% { opacity: 1; } to { opacity: 0; transform: rotate(var(--a)) translateX(var(--d)) scale(.4); } }
+
+/* ===== Part 5: alive, smooth, polished (CSS first; everything calms down with Windows "reduce motion") ===== */
+:root { --ease: cubic-bezier(.2, .8, .2, 1); --glow: 0 0 0 1px #8b5cf655, 0 8px 28px #8b5cf62e; }
+.page.active { animation: pagein .32s var(--ease) both; }
+@keyframes pagein { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.card { border-radius: 14px; box-shadow: 0 1px 0 #ffffff08 inset, 0 6px 20px #0004; }
+.grid .card, .bigacts .bigbtn, .attn, .autorow { animation: rise .38s var(--ease) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.bigacts .bigbtn:nth-child(2) { --i: 1; } .bigacts .bigbtn:nth-child(3) { --i: 2; }
+.attn:nth-child(2) { --i: 1; } .attn:nth-child(3) { --i: 2; } .attn:nth-child(4) { --i: 3; } .attn:nth-child(5) { --i: 4; }
+.grid .card:hover, .bigbtn:hover { transform: translateY(-2px); box-shadow: var(--glow); border-color: #8b5cf666; }
+.grid .card { transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s; }
+.btn { transition: filter .15s, background .2s, transform .1s, box-shadow .2s; }
+.btn.primary:hover:not(:disabled) { box-shadow: 0 6px 22px #8b5cf655; filter: brightness(1.1); }
+.btn:active:not(:disabled), .bigbtn:active { transform: translateY(1px) scale(.97); }
+.nav { transition: background .2s, color .2s, padding-left .2s; } .nav:hover { padding-left: 16px; }
+.nav.active { box-shadow: inset 3px 0 0 var(--purple), 0 0 18px #8b5cf622; }
+/* toasts slide in from the right */
+.toast { transform: translateX(120%); opacity: 0; transition: transform .35s var(--ease), opacity .35s; border-radius: 12px;
+  box-shadow: 0 12px 34px #000a; padding: 12px 16px; font-size: 15px; z-index: 45; max-width: 420px; }
+.toast.show { transform: none; opacity: 1; } .toast.bad { border-left: 4px solid #ef4444; } .toast:not(.bad) { border-left: 4px solid var(--purple); }
+/* moving progress line under the top bar while clips are made */
+.queuebar { position: sticky; } .queuebar.busy::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--purple), var(--blue), transparent); background-size: 50% 100%;
+  background-repeat: no-repeat; animation: slide 1.4s linear infinite; }
+@keyframes slide { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+.jobbox .bar > * { transition: width .5s var(--ease); }
+/* live REC pulse */
+.rec { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; letter-spacing: .06em; color: #fecaca;
+  background: #ef444426; border: 1px solid #ef444466; padding: 3px 9px 3px 7px; border-radius: 99px; vertical-align: 2px; }
+.rec::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 #ef4444aa; animation: recpulse 1.4s infinite; }
+@keyframes recpulse { 0% { box-shadow: 0 0 0 0 #ef4444aa; } 70% { box-shadow: 0 0 0 8px #ef444400; } 100% { box-shadow: 0 0 0 0 #ef444400; } }
+/* new clip: the Review count bumps */
+.navcount.bump { animation: bump .6s var(--ease); } @keyframes bump { 30% { transform: scale(1.5); } 60% { transform: scale(.9); } }
+/* skeleton blocks */
+.skelcard { height: 96px; border-radius: 12px; background: linear-gradient(90deg, #17171f 25%, #22222f 50%, #17171f 75%);
+  background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border: 1px solid var(--line); }
+.skelcard.tall { height: 380px; }
+/* one main button per screen: Settings "Save" buttons are quiet, not gradient */
+#page-settings .card .row.end .btn.primary { background: #23233a; border: 1px solid #8b5cf688; }
+#page-settings .card .row.end .btn.primary:hover { background: #2c2c48; box-shadow: none; }
+.empty { animation: rise .4s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .grid .card:hover, .bigbtn:hover { transform: none; }
+}
+.scard .row.end .btn.primary { background: #23233a; border: 1px solid #8b5cf688; }
+.scard .row.end .btn.primary:hover { background: #2c2c48; box-shadow: none; }

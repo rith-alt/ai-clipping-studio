@@ -140,6 +140,7 @@ function go(p) {
   if (p === "review") loadReview();
   if (p === "system") { loadSystem(); timers.sys = setInterval(loadSystem, 3000); }
   clearInterval(timers.home);
+  if (p !== "home") homeSeen = null;          // the "new clip" notice compares only while Home stays open
   if (p === "home") { loadHome(true); timers.home = setInterval(() => loadHome(false), 5000); }
   if (p === "posting") loadPosting();
   if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
@@ -320,6 +321,7 @@ $("#navAdvToggle").onclick = () => setAdv($("#navAdv").classList.contains("hidde
 const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
 const listNames = (a) => a.length <= 1 ? (a[0] || "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 function setCount(el, n) { el.textContent = n; el.classList.toggle("hidden", !n); }
+let homeSeen = null;
 async function loadHome(first) {
   let d;
   try { d = await api("/api/home"); } catch (err) {
@@ -333,9 +335,14 @@ async function loadHome(first) {
   else parts.push(`${plural(d.streamers, "streamer")} added. Automatic clipping is off.`);
   if (d.recording.length) parts.push(`Recording ${listNames(d.recording)}.`);
   else if (d.streamers) parts.push("Nobody is being recorded right now.");
+  if (homeSeen != null && d.needs_review > homeSeen) {           // a new clip just arrived
+    toast(d.needs_review - homeSeen === 1 ? "A new clip is ready for review!" : `${d.needs_review - homeSeen} new clips are ready for review!`);
+    const nc = $("#navReviewCount"); nc.classList.remove("bump"); void nc.offsetWidth; nc.classList.add("bump");
+  }
+  homeSeen = d.needs_review;
   if (d.live_not_recording.length) parts.push(`${listNames(d.live_not_recording)} ${d.live_not_recording.length === 1 ? "is" : "are"} live but not recorded.`);
   parts.push(d.needs_review ? `${plural(d.needs_review, "clip needs", "clips need")} your review.` : "No clips are waiting for review.");
-  $("#homeNow").textContent = parts.join(" ");
+  $("#homeNow").innerHTML = (d.recording.length ? '<span class="rec">REC</span> ' : "") + esc(parts.join(" "));
   $("#homeWork").textContent = d.working_on ? `Working on: ${d.working_on}${d.working_progress ? " - " + d.working_progress : ""}${d.waiting ? ` (${d.waiting} more waiting)` : ""}`
     : `${plural(d.new_today, "new clip")} in the last 24 hours.`;
   if (d.load) {
@@ -407,7 +414,8 @@ async function loadStreamers(force) {
   const active = all.filter((s) => !s.archived && match(s)), arch = all.filter((s) => s.archived && match(s));
   $("#streamerCount").textContent = `${active.length} active${arch.length ? `, ${arch.length} archived` : ""}`;
   $("#streamerGrid").innerHTML = (adding ? streamerForm({}, d) : "") + active.map((s) => streamerForm(s, d)).join("")
-    + (!active.length && !adding ? '<p class="muted">No streamers yet. Press "Add streamer".</p>' : "");
+    + (!active.length && !adding ? '<div class="empty"><p><b>No streamers yet.</b></p><p class="muted">Type a streamer\'s name or paste a link in the box above. That is all it takes.</p></div>' : "");
+  $$("#streamerGrid .card").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
   $("#archivedGrid").innerHTML = arch.map((s) => streamerForm(s, d)).join("");
   $("#archivedBox").classList.toggle("hidden", !arch.length);
   $("#removedList").innerHTML = (d.removed || []).length ? "Removed earlier (rows with notes saved in the database; clips kept): "
@@ -438,7 +446,7 @@ function streamerForm(s, d) {
   const chans = Object.fromEntries([["", "None (automatic)"], ...(d.channels || []).map((c) => [c.id, c.name])]);
   const showFace = !isNew && !s.archived && tw && s.username;
   return `<form class="card scard ${s.permission ? "perm" : ""} ${s.archived ? "archived" : ""}" data-slot="${isNew ? "new" : s.slot}">
-    <div class="top"><span class="slot"><b>${esc(s.display_name || s.username || "New streamer")}</b>${isNew ? "" : ` · #${s.slot}`}</span>${badge}</div>
+    <div class="top"><span class="slot"><b>${esc(s.display_name || s.username || "New streamer")}</b>${isNew ? "" : ` · #${s.slot}`}</span>${s.recording_now ? '<span class="rec" title="Recording right now">REC</span>' : badge}</div>
     <div class="row tight"><label>Platform <select name="platform">${opt(d.platforms, plat)}</select></label>
       <label class="grow">Display name <input name="display_name" maxlength="60" value="${esc(s.display_name || "")}" placeholder="optional, e.g. Carry"></label></div>
     <label><span class="lbl-in">${tw ? "Twitch username or link" : "YouTube @handle, channel link, or live/video link"}</span>
@@ -692,6 +700,7 @@ async function pollJobs() {
     lastJobs = d.jobs;
     const run = d.jobs.find((x) => x.id === d.current);
     $("#qdot").className = "qdot" + (run ? " run" : "");
+    $("#queuebar").classList.toggle("busy", !!run);
     const L = d.lanes || {};
     const lanes = (L.heavy_running || L.heavy_waiting || L.light_running || L.light_waiting)
       ? ` · Heavy: ${L.heavy_running || 0} running, ${L.heavy_waiting || 0} waiting · Light: ${L.light_running || 0} running, ${L.light_waiting || 0} waiting` : "";
@@ -716,7 +725,7 @@ async function cancelJob(id) {
 // ---------- library ----------
 let libClips = [], libChannels = [];
 async function loadLibrary() {
-  if (!libClips.length) $("#libGrid").innerHTML = '<div class="card loading">Loading your clips...</div>';
+  if (!libClips.length) $("#libGrid").innerHTML = '<div class="skelcard tall"></div>'.repeat(6);
   const d = await api("/api/clips").catch((e) => toast(e.message, true));
   if (!d) return;
   libClips = d.clips; libChannels = d.channels || [];
@@ -903,6 +912,7 @@ async function showReview() {
   if (!rv.ids.length) { box.innerHTML = '<div class="empty"><p class="emptyicon">✓</p><p><b>All caught up!</b></p><p class="muted">New clips show up here by themselves. Want more? Add a streamer or clip a video.</p><button class="btn primary" type="button" id="rvEmptyGo">Add a link or a name</button></div>'; $("#rvEmptyGo").onclick = openLinkBox; return; }
   const id = rv.ids[rv.i];
   box.dataset.id = id;
+  if (!box.querySelector(".rvgrid")) box.innerHTML = '<div class="rvgrid"><div class="skelcard tall"></div><div><div class="skel"></div><div class="skel"></div><div class="skel short"></div></div></div>';
   const d = await api(`/api/clips/${id}/postpack`).catch((e) => { box.textContent = e.message; });
   if (!d) return;
   packCache[id] = d;
