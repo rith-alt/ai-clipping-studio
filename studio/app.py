@@ -22,6 +22,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.serving import make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Automatic update (2026-11-19): BEFORE anything else loads, install a new version if GitHub has one, then run the
+# NEW code in a child process (this small parent only waits). Off with Settings > Updates or CLIPSTUDIO_NO_AUTO_UPDATE.
+if __name__ == "__main__" and not os.environ.get("CLIPSTUDIO_UPDATED"):
+    import updater  # noqa: E402
+    if updater.auto_update(int(os.environ.get("CLIPSTUDIO_PORT", "8765"))):
+        os.environ["CLIPSTUDIO_UPDATED"] = "1"
+        sys.exit(subprocess.call([sys.executable, *sys.argv]))
 import autovod  # noqa: E402
 import oldcontent  # noqa: E402
 import backfill  # noqa: E402
@@ -911,10 +918,47 @@ def live_stop_all():
     return ok(stopped=livemgr.stop_all())
 
 
+UPD_PENDING = {}            # filled by update_watch(): new versions waiting on GitHub (installed at the next start)
+
+
+def update_watch():
+    """Every 6 hours (first after 2 minutes): look on GitHub for a new version. Only looks (git fetch); the code is
+    changed at the next start, never while the studio runs."""
+    import updater
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")      # a background look never pops up a sign-in window
+    os.environ.setdefault("GCM_INTERACTIVE", "never")
+    time.sleep(120)
+    while True:
+        try:
+            if updater.auto_enabled() and updater.status().get("remote"):
+                c = updater.check()
+                UPD_PENDING.clear()
+                if c.get("behind"):
+                    UPD_PENDING.update(behind=c["behind"], notes=c.get("notes") or [])
+        except Exception:
+            pass
+        time.sleep(6 * 3600)
+
+
 @app.get("/api/update")
 def update_status():
     import updater
-    return ok(**updater.status())
+    return ok(**updater.status(), auto=updater.auto_enabled(), pending=UPD_PENDING or None,
+              last_auto=updater.last_auto())
+
+
+@app.put("/api/update/auto")
+def update_auto():
+    store.set_setting("auto_update", bool(body().get("on")))
+    return ok()
+
+
+@app.post("/api/update/seen")
+def update_seen():
+    """The 'updated automatically' note was shown once; don't show it again."""
+    import updater
+    updater.mark_seen()
+    return ok()
 
 
 @app.post("/api/update/check")
@@ -1717,6 +1761,7 @@ def main():
     bfill.start()                             # captions for older clips, only when the PC is idle
     if not store.get_setting("channels_v1") and not store.open_jobs("channel_sort"):
         worker.submit("channel_sort", "Suggest channels for existing clips", {}, prio=jobs.LOW)
+    threading.Thread(target=update_watch, daemon=True, name="update-watch").start()
     threading.Thread(target=server.serve_forever, daemon=True, name="web").start()
     print(f"AI Clipping Studio running at {url}  (only this PC can open it)")
     print(f"Data folder: {store.DATA}")

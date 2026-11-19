@@ -70,6 +70,7 @@ function go(p) {
   $$(".nav").forEach((b) => b.classList.toggle("active", b.dataset.page === p));
   $$(".page").forEach((s) => s.classList.toggle("active", s.id === "page-" + p));
   clearInterval(timers.sys); clearInterval(timers.live); clearInterval(timers.livepage); clearInterval(timers.av);
+  updateNotice();
   if (p === "autovod") { loadAutoVod(true); timers.av = setInterval(() => loadAutoVod(false), 3000); }
   if (p === "live") { loadLive(); loadRecordings(); timers.livepage = setInterval(loadLive, 3000); }
   if (p === "streamers") { loadStreamers(true); loadLayoutProfiles(); timers.live = setInterval(loadStreamers, 5000); }
@@ -1659,6 +1660,27 @@ async function loadUpdate() {
   if (!d) return;
   $("#updInfo").textContent = d.ok ? `Version ${d.head || "N/A"} · ${d.remote ? "linked to GitHub" : "no GitHub link yet"}` : d.why;
   $("#updCheck").disabled = !d.ok || !d.remote;
+  $("#updAuto").checked = !!d.auto;
+  const la = d.last_auto;
+  $("#updPending").innerHTML = (d.pending ? `<span class="warn-text">New version ready (${d.pending.behind}): ${esc(d.pending.notes.join(" | "))}. ${d.auto ? "It installs automatically the next time you start the studio." : "Press Check for updates to install it."}</span><br>` : "")
+    + (la ? `<span class="muted">Last automatic update: ${new Date(la.t * 1000).toLocaleString()}: ${esc(la.message)}</span>` : "");
+}
+$("#updAuto")?.addEventListener("change", async (ev) => {
+  try { await api("/api/update/auto", { method: "PUT", body: { on: ev.target.checked } }); toast(ev.target.checked ? "Updates install automatically when the studio starts." : "Automatic updates are off."); }
+  catch (e) { ev.target.checked = !ev.target.checked; toast(e.message, true); }
+});
+// Once after the studio opens: say if it updated itself at this start, or if a new version is waiting.
+var updNoticeDone = false;   // var: showPage may run before this line
+async function updateNotice() {
+  if (updNoticeDone) return;
+  updNoticeDone = true;
+  const d = await api("/api/update").catch(() => null);
+  if (!d) return;
+  const la = d.last_auto;
+  if (la && !la.seen && Date.now() / 1000 - la.t < 86400) {
+    toast(la.ok ? `The studio updated itself: ${la.message}` : `Automatic update skipped: ${la.message}`, !la.ok);
+    api("/api/update/seen", { method: "POST" }).catch(() => {});
+  }
 }
 let updNotes = null;
 $("#updCheck")?.addEventListener("click", async () => {

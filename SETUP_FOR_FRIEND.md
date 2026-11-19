@@ -49,8 +49,11 @@ Instead of the zip you can get the studio from the owner's PRIVATE GitHub reposi
 2. Accept the owner's GitHub invitation (you need a free GitHub account; the repo is private).
 3. In a terminal: `git clone https://github.com/<owner>/<repo>.git C:\ClipStudio-app` (Git asks you to sign in to GitHub
    in the browser the first time), then do steps 3.2-3.5 above in that folder.
-4. Later: double-click `update.bat` or use Settings -> Updates. It shows what is new and asks before applying. Before an
-   update it backs up your database, tests the new version on a COPY of your data, and rolls back if anything fails.
+4. Later: updates install AUTOMATICALLY every time you start the studio (before it opens, so never while it records).
+   While it runs it looks for a new version every 6 hours and says "New version ready" in Settings -> Updates; it
+   installs at the next start. Turn this off with "Install updates automatically" in Settings -> Updates; then use
+   `update.bat` or the "Check for updates" button, which ask before applying. Every update backs up your database,
+   tests the new version on a COPY of your data, and rolls back if anything fails. No internet = it just starts.
    Your data folder (`%USERPROFILE%\ClipStudio\data`, clips in `%USERPROFILE%\ClipStudio\clips`) is never touched.
    Restart the studio after an update.
 

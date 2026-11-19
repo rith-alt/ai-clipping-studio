@@ -505,6 +505,9 @@
           backed up, the new version is tested on a COPY of your data, and if anything fails the old version comes back.
           Your data folder (password, streamers, clips, recordings) is never changed by an update. Restart after updating.</p>
         <p id="updInfo" class="small"></p>
+        <label class="check small"><input type="checkbox" id="updAuto"> <b>Install updates automatically</b> when the studio starts
+          (never while it runs or records; same backup + test + roll back as the button below)</label>
+        <p id="updPending" class="small"></p>
         <div class="row end"><span id="updMsg" class="msg"></span><button id="updCheck" class="btn" type="button">Check for updates</button>
           <button id="updApply" class="btn primary hidden" type="button">Apply update...</button></div>
       </div>

@@ -172,6 +172,94 @@ def apply():
             "message": f"Updated {c['behind']} version(s).{pkgs} Restart the studio to use them. Database backup: {bk}."}
 
 
+# ---------------- automatic update at start (2026-11-19) ----------------
+def auto_enabled():
+    """Settings > Updates "Install updates automatically" (default ON). Never fails."""
+    try:
+        sys.path.insert(0, str(HERE))
+        import store
+        return bool(store.get_setting("auto_update", True))
+    except Exception:
+        return True
+
+
+def _studio_open(port):
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def last_file():
+    return data_dir() / "last_auto_update.json"
+
+
+def _remember(result):
+    """A small file in the data folder (works even before the database exists); the studio shows it once."""
+    import json
+    try:
+        last_file().write_text(json.dumps({**result, "t": time.time()}), "utf-8")
+    except Exception:
+        pass
+
+
+def last_auto():
+    import json
+    try:
+        return json.loads(last_file().read_text("utf-8"))
+    except Exception:
+        return None
+
+
+def mark_seen():
+    import json
+    d = last_auto()
+    if d:
+        try:
+            last_file().write_text(json.dumps({**d, "seen": True}), "utf-8")
+        except Exception:
+            pass
+
+
+def auto_update(port=8765):
+    """Runs BEFORE the studio starts (nothing is recording yet). Installs a new version if there is one, using the
+    same safe steps as update.bat (database backup, self-test on a copy, roll back on failure). Never stops the
+    studio from starting: offline, no GitHub link, switched off or any error -> it just starts the current version.
+    Returns True when a new version was installed (the caller then starts the new code)."""
+    if os.environ.get("CLIPSTUDIO_NO_AUTO_UPDATE") or not auto_enabled():
+        return False
+    if _studio_open(port):                     # studio already running: never change its code under it
+        return False
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")      # never wait for a password prompt at start
+    os.environ.setdefault("GCM_INTERACTIVE", "never")
+    try:
+        st = status()
+        if not st["ok"] or not st.get("remote"):
+            return False
+        git("fetch", "--quiet", "origin", timeout=25)
+        up = f"origin/{st['branch']}"
+        if not int(git("rev-list", "--count", f"HEAD..{up}", check=False) or 0):
+            return False
+    except Exception:
+        print("Could not look for updates (no internet?). Starting the current version.")
+        return False                           # offline is normal: no warning in the studio
+    try:
+        print("A new version of the studio is available. Installing it (your data is backed up first)...")
+        r = apply()
+        if r.get("applied"):
+            msg = r["message"].replace(" Restart the studio to use them.", "")
+            print(msg + " Starting the new version.")
+            _remember({"ok": True, "message": msg, "to": r.get("to")})
+            return True
+    except Exception as e:
+        msg = str(e)[-300:]
+        print(f"Automatic update skipped: {msg}")
+        _remember({"ok": False, "message": msg})
+    return False
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
     try:
