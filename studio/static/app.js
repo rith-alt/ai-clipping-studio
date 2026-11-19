@@ -1666,7 +1666,7 @@ async function loadUpdate() {
     + (la ? `<span class="muted">Last automatic update: ${new Date(la.t * 1000).toLocaleString()}: ${esc(la.message)}</span>` : "");
 }
 $("#updAuto")?.addEventListener("change", async (ev) => {
-  try { await api("/api/update/auto", { method: "PUT", body: { on: ev.target.checked } }); toast(ev.target.checked ? "Updates install automatically when the studio starts." : "Automatic updates are off."); }
+  try { await api("/api/update/auto", { method: "PUT", body: { on: ev.target.checked } }); toast(ev.target.checked ? "Updates install automatically when the studio starts." : "Automatic updates are off."); loadUpdate(); }
   catch (e) { ev.target.checked = !ev.target.checked; toast(e.message, true); }
 });
 // Once after the studio opens: say if it updated itself at this start, or if a new version is waiting.

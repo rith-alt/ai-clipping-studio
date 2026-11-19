@@ -242,9 +242,15 @@ def auto_update(port=8765):
         up = f"origin/{st['branch']}"
         if not int(git("rev-list", "--count", f"HEAD..{up}", check=False) or 0):
             return False
+        new = git("rev-parse", up, check=False)
     except Exception:
         print("Could not look for updates (no internet?). Starting the current version.")
         return False                           # offline is normal: no warning in the studio
+    la = last_auto() or {}
+    if not la.get("ok", True) and new and la.get("failed") == new:
+        # this exact version already failed here: don't retry (and back up the database) at every start
+        print("The new version failed its test before; waiting for a fixed one. Starting the current version.")
+        return False
     try:
         print("A new version of the studio is available. Installing it (your data is backed up first)...")
         r = apply()
@@ -254,9 +260,11 @@ def auto_update(port=8765):
             _remember({"ok": True, "message": msg, "to": r.get("to")})
             return True
     except Exception as e:
-        msg = str(e)[-300:]
+        msg = str(e)
+        if len(msg) > 300:                     # keep the start ("Update NOT applied...") AND the end (backup)
+            msg = msg[:150] + " ... " + msg[-140:]
         print(f"Automatic update skipped: {msg}")
-        _remember({"ok": False, "message": msg})
+        _remember({"ok": False, "message": msg, "failed": new})
     return False
 
 
