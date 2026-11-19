@@ -149,6 +149,7 @@ function go(p) {
   if (p !== "home") homeSeen = null;          // the "new clip" notice compares only while Home stays open
   if (p === "home") { loadHome(true); timers.home = setInterval(() => loadHome(false), 5000); }
   if (p === "posting") loadPosting();
+  if (p === "social") loadSocial();
   if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
   if (p === "settings" && $("#doctorCard").parentElement.id === "toolsSlot") $("#updApply").closest(".card").after($("#doctorCard"));
   if (["system", "old", "tools"].includes(p)) setAdv(true);
@@ -333,6 +334,7 @@ const ICON = {
   library: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   review: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16.5 9"/>',
   posting: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  social: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
   system: '<path d="M3 12h4l3 7 4-14 3 7h4"/>', old: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
   tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
@@ -919,6 +921,81 @@ function noteCheck(d) {
   noteSeen.clip = d.needs_review; noteSeen.rec = recNow; noteSeen.attn = d.attention.length;
 }
 if (window.isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// ---------- Social hub ----------
+let SH = null;
+const dt = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const PSTAT = { scheduled: "Planned", posting: "Posting...", posted: "Posted", failed: "Failed", cancelled: "Cancelled" };
+async function loadSocial() {
+  if (!SH) { $("#shAccounts").innerHTML = '<div class="skelcard"></div><div class="skelcard"></div>'; $("#shLine").innerHTML = '<div class="skel"></div><div class="skel short"></div>'; }
+  try { SH = await api("/api/social"); } catch (err) { $("#shAccounts").innerHTML = `<p class="err">${esc(err.message)}</p>`; return; }
+  const s = SH.settings;
+  $("#shPause").textContent = s.social_pause_all ? "Posting is paused: resume" : "Pause all posting";
+  $("#shPause").classList.toggle("on", !!s.social_pause_all);
+  $("#shRealNote").textContent = s.social_real_uploads ? "" : "Real uploads are OFF: only test accounts post (pretend). Real accounts can be connected and planned, but nothing is sent until real uploads are switched on.";
+  $("#shAccounts").innerHTML = SH.accounts.length ? SH.accounts.map((a) => `<div class="card acc" data-id="${a.id}">
+      <div class="row between nomargin"><span class="platdot" data-c="${a.platform}"></span><b class="grow">${esc(a.name)}</b>
+        <span class="tag ${a.status === "connected" ? "state-posted" : "state-new"}">${a.status === "connected" ? "Connected" : "Needs attention"}</span></div>
+      <p class="muted small">${esc(a.platform_name)}${a.handle ? " · " + esc(a.handle) : ""}${a.note ? `<br><span class="warn-text">${esc(a.note)}</span>` : ""}</p>
+      <div class="row tight"><button class="btn small actest" type="button">Test connection</button><button class="btn small ghost acdel" type="button">Disconnect</button></div></div>`).join("")
+    : `<div class="empty">${emptyArt("people")}<p><b>No accounts yet.</b></p><p class="muted">Add a test account to try everything, or connect YouTube, TikTok or Instagram.</p></div>`;
+  $$("#shAccounts .platdot").forEach((d) => d.style.setProperty("background", SH.platforms[d.dataset.c].color));
+  $$("#shAccounts .actest").forEach((b) => (b.onclick = async () => { const id = b.closest(".acc").dataset.id;
+    try { toast((await api(`/api/social/accounts/${id}/test`, { method: "POST" })).message); } catch (e) { toast(e.message, true); } loadSocial(); }));
+  $$("#shAccounts .acdel").forEach((b) => (b.onclick = async () => { const id = b.closest(".acc").dataset.id;
+    if (!(await confirmBox("Disconnect this account? Planned posts for it are cancelled. Nothing posted is removed from the platform."))) return;
+    await api(`/api/social/accounts/${id}`, { method: "DELETE" }).catch((e) => toast(e.message, true)); loadSocial(); }));
+  const accOpts = SH.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.platform_name)})</option>`).join("");
+  $("#shLine").innerHTML = SH.line.length ? SH.line.map((c) => `<div class="lineitem" data-id="${c.id}" draggable="true">
+      <img src="${c.thumb}" alt="" loading="lazy"><div class="grow"><b>${esc(c.title)}</b><p class="muted small">${esc(c.streamer)}${c.score != null ? ` · score ${Math.round(c.score)}` : ""}</p>
+      ${SH.accounts.length ? `<div class="row tight"><select class="lnacc">${accOpts}</select><button class="btn small primary lnnow" type="button">Post now</button>
+        <input class="lnwhen" type="datetime-local"><button class="btn small lnplan" type="button">Plan</button></div>` : ""}</div></div>`).join("")
+    : `<div class="empty">${emptyArt("star")}<p><b>The posting line is empty.</b></p><p class="muted">Press "Post it" on clips in Review first.</p></div>`;
+  $$("#shLine .lnnow, #shLine .lnplan").forEach((b) => (b.onclick = async () => {
+    const it = b.closest(".lineitem"), when = b.classList.contains("lnnow") ? "now" : (it.querySelector(".lnwhen").value ? new Date(it.querySelector(".lnwhen").value).getTime() / 1000 : null);
+    if (when === null) { toast("Pick a day and time first.", true); return; }
+    try { await api("/api/social/schedule", { method: "POST", body: { root_id: Number(it.dataset.id), account_id: Number(it.querySelector(".lnacc").value), when } });
+      toast(when === "now" ? "Posting now..." : "Planned."); markSaved(); setTimeout(loadSocial, 1500); } catch (e) { toast(e.message, true); }
+  }));
+  const ps = SH.posts.slice().reverse();
+  $("#shPosts").innerHTML = ps.length ? `<div class="postlist">${ps.map((p) => `<div class="postrow st-${p.status}"><span class="platdot" data-c="${p.platform}"></span>
+      <div class="grow"><b>${esc(p.clip_title)}</b><p class="muted small">${esc(p.account || "?")} · ${PSTAT[p.status] || p.status} · ${dt(p.posted_at || p.scheduled_at)}${p.last_stats ? ` · ${p.last_stats.views} views` : ""}
+      ${p.error ? `<br><span class="${p.status === "failed" ? "err" : "muted"}">${esc(p.error)}</span>` : ""}</p></div>
+      ${p.status === "failed" ? `<button class="btn small psretry" data-id="${p.id}" type="button">Try again</button>` : ""}
+      ${p.status === "scheduled" ? `<button class="btn small psnow" data-id="${p.id}" type="button">Post now</button><button class="btn small ghost pscancel" data-id="${p.id}" type="button">Cancel</button>` : ""}
+      ${p.url && p.status === "posted" ? `<a class="btn small ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Open</a>` : ""}</div>`).join("")}</div>`
+    : '<p class="muted">Nothing posted or planned yet.</p>';
+  $$("#shPosts .platdot, #shLine .platdot").forEach((d) => d.style.setProperty("background", (SH.platforms[d.dataset.c] || {}).color || "#888"));
+  for (const [cls, act] of [["psretry", "retry"], ["psnow", "now"], ["pscancel", "cancel"]])
+    $$(`#shPosts .${cls}`).forEach((b) => (b.onclick = async () => { await api(`/api/social/posts/${b.dataset.id}/${act}`, { method: "POST", body: {} }).catch((e) => toast(e.message, true)); setTimeout(loadSocial, 800); }));
+  if (typeof renderSocialExtras === "function") renderSocialExtras();
+}
+$("#shPause").onclick = async () => {
+  const on = !SH.settings.social_pause_all;
+  await api("/api/social/settings", { method: "PUT", body: { social_pause_all: on } }).catch((e) => toast(e.message, true));
+  toast(on ? "All posting is paused. Nothing is sent until you resume." : "Posting resumed."); loadSocial();
+};
+let shwPlat = "test";
+function shwRender() {
+  const P = SH.platforms;
+  $("#shwPlat").innerHTML = Object.entries(P).map(([k, p]) => `<button type="button" data-v="${k}" class="${k === shwPlat ? "on" : ""}">${esc(p.name)}</button>`).join("");
+  $$("#shwPlat button").forEach((b) => (b.onclick = () => { shwPlat = b.dataset.v; shwRender(); }));
+  $("#shwSteps").innerHTML = P[shwPlat].steps.map((s) => `<li>${esc(s)}</li>`).join("");
+  $("#shwKey").classList.toggle("hidden", !P[shwPlat].needs_app);
+  $("#shwRedirect").innerHTML = P[shwPlat].needs_app ? `Redirect address (if asked): <code>${esc(SH.redirect)}</code>` : "";
+  $("#shwGo").textContent = P[shwPlat].needs_app ? "Connect (opens your browser)" : "Add test account"; $("#shwMsg").textContent = "";
+}
+$("#shAdd").onclick = () => { shwRender(); $("#shWizard").classList.remove("hidden"); };
+$("#shwClose").onclick = () => { $("#shWizard").classList.add("hidden"); loadSocial(); };
+$("#shwFile").onchange = async () => { const f = $("#shwFile").files[0]; if (f) $("#shwApp").value = await f.text(); };
+$("#shwGo").onclick = async () => {
+  try {
+    const r = await api("/api/social/connect", { method: "POST", body: { platform: shwPlat, app: $("#shwApp").value } });
+    if (r.done) { $("#shWizard").classList.add("hidden"); toast("Test account added."); loadSocial(); return; }
+    window.open(r.url, "_blank", "noopener");
+    $("#shwMsg").className = "small"; $("#shwMsg").textContent = "Sign in in the browser window that opened. Then come back and close this window.";
+  } catch (err) { $("#shwMsg").className = "err small"; $("#shwMsg").textContent = err.message; }
+};
 
 // ---------- Home ----------
 function setAdv(open) {

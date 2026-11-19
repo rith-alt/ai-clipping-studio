@@ -22,7 +22,7 @@ NET_KINDS = {"find", "cut_top", "cut_one", "facecam_frame", "autovod_cut", "face
 RETRY_KINDS = {"live_clip", "caption", "live_rehook", "cut_one", "cut_top", "find", "facecam_frame", "autovod_cut",
                "channel_remake", "facecam_auto", "facecam_check", "recut", "clip_video", "postpack", "layout_detect",
                "layout_check", "old_prep", "old_cut"}
-LIGHT_KINDS = {"postpack"}       # small jobs (a few frames + text): run in their own lane, next to the heavy job
+LIGHT_KINDS = {"postpack", "social_post"}       # small jobs (a few frames + text): run in their own lane, next to the heavy job
 LIGHT_MIN_FREE = 500e6             # the light lane only starts a job while this much RAM is free
 LOW = 5                            # priority of Auto VOD work: live and your own jobs (1) always go first
 BELOW_NORMAL = 0x00004000          # Windows "below normal" priority for clip work: the PC stays smooth,

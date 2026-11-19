@@ -108,6 +108,10 @@ worker.extra["facecam_check"] = facecam_auto.check_job
 worker.extra["caption"] = captions.caption_job
 import exporter  # noqa: E402
 worker.extra["export"] = exporter.export_job
+import social  # noqa: E402
+social.init_db()
+worker.extra["social_post"] = social.post_job
+social_sched = social.Scheduler(worker)
 worker.extra["channel_remake"] = channels.remake_job
 import viral  # noqa: E402
 worker.extra["upload_copy"] = viral.upload_copy_job
@@ -147,7 +151,8 @@ def on_bad(e):
 
 
 # ---------------- security ----------------
-OPEN_PATHS = {"/", "/api/state", "/api/setup", "/api/login", "/api/ping", "/favicon.ico", "/sw.js", "/manifest.webmanifest"}
+OPEN_PATHS = {"/", "/api/state", "/api/setup", "/api/login", "/api/ping", "/favicon.ico", "/sw.js", "/manifest.webmanifest",
+              "/api/social/oauth/callback"}   # the callback is protected by its one-time random state code
 
 
 @app.before_request
@@ -1376,6 +1381,91 @@ def review_clip(cid):
     return ok()
 
 
+# ---------------- Social hub ----------------
+def social_redirect():
+    return f"http://127.0.0.1:{PORT}/api/social/oauth/callback"
+
+
+@app.get("/api/social")
+def social_overview():
+    import cardthumbs
+    ln = []
+    for r in social.line()[:200]:
+        ln.append({"id": r["id"], "title": r.get("title") or Path(r["path"]).stem, "streamer": r["streamer"],
+                   "score": r.get("pw_score"), "thumb": f"/cardthumb/{r['id']}"})
+    plat = {k: {"name": v, "color": social.COLORS[k], "steps": social.CONNECTORS[k].steps,
+                "needs_app": social.CONNECTORS[k].needs_app} for k, v in social.PLATFORMS.items()}
+    return ok(accounts=social.accounts(), settings=social.settings(), platforms=plat, line=ln,
+              posts=social.posts(time.time() - 14 * 86400, time.time() + 60 * 86400), redirect=social_redirect(),
+              note=social_sched.note)
+
+
+@app.post("/api/social/connect")
+def social_connect():
+    d = body()
+    return ok(**social.start_connect(str(d.get("platform") or ""), str(d.get("app") or ""), social_redirect()))
+
+
+@app.get("/api/social/oauth/callback")
+def social_callback():
+    from flask import Response
+    try:
+        if request.args.get("error"):
+            raise store.Bad(f"The sign-in was cancelled ({request.args.get('error')}).")
+        social.finish_connect(request.args.get("state", ""), request.args.get("code", ""), social_redirect())
+        msg, ok_ = "Connected! You can close this tab and go back to Clipping Studio.", True
+    except store.Bad as e:
+        msg, ok_ = str(e), False
+    color = "#83A68C" if ok_ else "#DA8580"
+    return Response(f"<!doctype html><meta charset=utf-8><title>Clipping Studio</title><body style=\"background:#171717;"
+                    f"color:#F1EDE5;font:18px system-ui;display:grid;place-items:center;height:90vh\"><p style=\"color:{color}\">"
+                    f"{msg}</p>", mimetype="text/html")
+
+
+@app.post("/api/social/accounts/<int:aid>/test")
+def social_test(aid):
+    return ok(message=social.test_connection(aid))
+
+
+@app.delete("/api/social/accounts/<int:aid>")
+def social_disconnect(aid):
+    social.disconnect(aid)
+    return ok()
+
+
+@app.post("/api/social/schedule")
+def social_schedule():
+    d = body()
+    when = time.time() if d.get("when") in (None, "now") else float(d["when"])
+    pid = social.schedule(int(d["root_id"]), int(d["account_id"]), when, source="manual")
+    social_sched.tick()
+    return ok(post_id=pid)
+
+
+@app.post("/api/social/posts/<int:pid>/<action>")
+def social_post_action(pid, action):
+    d = request.get_json(silent=True) or {}
+    if action == "cancel":
+        social.update_post(pid, status="cancelled", error="cancelled by you")
+    elif action in ("retry", "now"):
+        social.update_post(pid, status="scheduled", scheduled_at=time.time(), tries=0, next_try=None, error="")
+        social_sched.tick()
+    elif action == "move":
+        social.update_post(pid, scheduled_at=float(d["when"]), status="scheduled", error="")
+    else:
+        raise store.Bad("Unknown action.")
+    return ok()
+
+
+@app.put("/api/social/settings")
+def social_settings():
+    d = body()
+    for k, v in social.DEFAULTS.items():
+        if k in d:
+            store.set_setting(k, type(v)(d[k]) if not isinstance(v, bool) else bool(d[k]))
+    return ok(settings=social.settings())
+
+
 @app.get("/api/remote")
 def get_remote():
     import remote
@@ -2202,6 +2292,7 @@ def main():
     bfill.start()                             # captions for older clips, only when the PC is idle
     import wordlists
     wordlists.start_learning()                # moment words learned from your own strong clips (every 6 h)
+    social_sched.start()                      # Social hub: planned posts, retries (posting is in the light lane)
     try:
         posting_line_v1()                     # old "Approved" clips = In posting line (once)
     except Exception as e:

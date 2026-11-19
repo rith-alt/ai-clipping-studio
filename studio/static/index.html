@@ -44,6 +44,7 @@
       <button data-page="review" class="nav">Review <span id="navReviewCount" class="navcount hidden"></span></button>
       <div class="navgroup">Posting</div>
       <button data-page="posting" class="nav">Ready to post</button>
+      <button data-page="social" class="nav" title="Accounts, planned posts, calendar, results">Social hub</button>
       <div class="navgroup">Settings</div>
       <button data-page="settings" class="nav">Settings</button>
       <button id="navAdvToggle" class="nav navadv" type="button" aria-expanded="false">Advanced ▸</button>
@@ -144,6 +145,20 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Social hub -->
+    <section id="page-social" class="page">
+      <div class="head"><div><h1>Social hub</h1><p class="muted">Post your clips to YouTube Shorts, TikTok and Instagram Reels from here. Nothing is posted unless you plan it (or turn on auto-pilot).</p></div>
+        <button id="shPause" class="btn pausebtn" type="button">Pause all posting</button></div>
+      <p id="shRealNote" class="warn-text small"></p>
+      <div class="card"><div class="row between"><h2>Accounts</h2><button id="shAdd" class="btn primary" type="button">+ Add account</button></div>
+        <div id="shAccounts" class="grid accgrid"></div></div>
+      <div id="shCalWrap"></div>
+      <div class="card"><h2>Posting line</h2><p class="explain">Clips you pressed "Post it" on. Pick an account and post now, or plan a time.</p>
+        <div id="shLine" class="shline"></div></div>
+      <div class="card"><h2>Posts</h2><div id="shPosts"></div></div>
+      <div id="shMore"></div>
     </section>
 
     <!-- Ready to post -->
@@ -839,6 +854,20 @@
     </div>
     <div class="row end"><button id="wzBack" class="btn ghost" type="button">Back</button>
       <button id="wzNext" class="btn primary" type="button">Next</button></div>
+  </div>
+</div>
+
+<!-- Social: add account wizard -->
+<div id="shWizard" class="modal hidden" role="dialog" aria-labelledby="shwTitle">
+  <div class="card modal-card wizard">
+    <div class="row between nomargin"><h2 id="shwTitle">Add an account</h2><button id="shwClose" class="iconbtn" type="button" aria-label="Close">&times;</button></div>
+    <div class="seg" id="shwPlat"></div>
+    <ol id="shwSteps" class="steps"></ol>
+    <p id="shwRedirect" class="muted small"></p>
+    <div id="shwKey"><label>Developer key (JSON) <textarea id="shwApp" rows="4" placeholder="Paste the key text here, or choose the downloaded file"></textarea></label>
+      <input id="shwFile" type="file" accept=".json,application/json"></div>
+    <p id="shwMsg" class="small"></p>
+    <div class="row end"><button id="shwGo" class="btn primary" type="button">Connect</button></div>
   </div>
 </div>
 

@@ -707,3 +707,16 @@ img { content-visibility: auto; }
   .tabs { overflow-x: auto; flex-wrap: nowrap; } .advtoggle { margin-left: 0; }
   .search { min-width: 0; max-width: none; width: 100%; } .gallerybar .chips { overflow-x: auto; flex-wrap: nowrap; }
 }
+
+/* ===================== Social hub ===================== */
+.pausebtn { border-color: rgb(var(--rose-rgb) / .5); color: var(--rose); } .pausebtn.on { background: rgb(var(--rose-rgb) / .16); }
+.accgrid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); } .acc { padding: 14px; }
+.platdot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+.lineitem { display: flex; gap: 12px; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); margin-bottom: 8px; background: var(--panel); }
+.lineitem img { width: 54px; height: 96px; object-fit: cover; border-radius: 8px; background: #111; flex: none; }
+.lineitem .row { margin: 6px 0 0; } .lnwhen { max-width: 210px; }
+.postlist { display: flex; flex-direction: column; gap: 6px; }
+.postrow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); }
+.postrow p { margin: 2px 0 0; } .postrow.st-failed { border-left: 3px solid var(--rose); } .postrow.st-posted { border-left: 3px solid var(--sage); }
+.postrow.st-scheduled { border-left: 3px solid var(--gold); }
+.steps { padding-left: 20px; margin: 12px 0; color: var(--text); } .steps li { margin-bottom: 6px; } code { background: var(--input); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
