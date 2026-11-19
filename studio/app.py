@@ -1395,7 +1395,7 @@ def social_overview():
                    "score": r.get("pw_score"), "thumb": f"/cardthumb/{r['id']}"})
     plat = {k: {"name": v, "color": social.COLORS[k], "steps": social.CONNECTORS[k].steps,
                 "needs_app": social.CONNECTORS[k].needs_app} for k, v in social.PLATFORMS.items()}
-    return ok(accounts=social.accounts(), settings=social.settings(), platforms=plat, line=ln,
+    return ok(accounts=social.accounts(), settings=social.settings(), platforms=plat, line=ln, tagsets=social.tagsets(),
               posts=social.posts(time.time() - 14 * 86400, time.time() + 60 * 86400), redirect=social_redirect(),
               note=social_sched.note)
 
@@ -1455,6 +1455,36 @@ def social_post_action(pid, action):
     else:
         raise store.Bad("Unknown action.")
     return ok()
+
+
+@app.put("/api/social/accounts/<int:aid>/slots")
+def social_slots(aid):
+    d = body()
+    return ok(slots=social.set_slots(aid, list(d.get("slots") or []), d.get("daily_limit") or 3))
+
+
+@app.post("/api/social/fill")
+def social_fill():
+    n = social.fill_slots(int(body().get("days") or 7))
+    return ok(planned=n)
+
+
+@app.put("/api/social/tagsets")
+def social_tagsets():
+    return ok(tagsets=social.save_tagsets(body().get("tagsets") or {}))
+
+
+@app.put("/api/social/posts/<int:pid>")
+def social_edit_post(pid):
+    d = body()
+    r = social._rows("SELECT * FROM social_posts WHERE id=?", (pid,))
+    if not r or r[0]["status"] not in ("scheduled", "failed"):
+        raise store.Bad("Only planned or failed posts can be changed.")
+    v = social.variant({"title": str(d.get("title") or ""), "caption": str(d.get("caption") or ""),
+                        "hashtags": str(d.get("hashtags") or ""), "first_comment": str(d.get("first_comment") or "")[:500]},
+                       r[0]["platform"], social.tagsets().get(str(d.get("tagset") or ""), ""))
+    social.update_post(pid, title=v["title"], caption=v["caption"], hashtags=v["hashtags"], first_comment=v["first_comment"])
+    return ok(post=v)
 
 
 @app.put("/api/social/settings")

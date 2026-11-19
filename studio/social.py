@@ -464,7 +464,7 @@ def schedule(root_id, aid, when, source="manual", meta=None):
         raise store.Bad(f"This moment is already posted to {a['name']}. A moment is never posted twice to the same account.")
     if _rows("SELECT 1 FROM social_posts WHERE root_id=? AND account_id=? AND status='scheduled'", (root["id"], aid)):
         raise store.Bad(f"This moment is already planned for {a['name']}.")
-    m = meta or meta_for(root, a["platform"])
+    m = variant(meta or meta_for(root, a["platform"]), a["platform"], (meta or {}).get("tagset", ""))
     with store.connect() as con:
         cur = con.execute("INSERT INTO social_posts (clip_id, root_id, account_id, platform, status, scheduled_at, title, caption, "
                           "hashtags, first_comment, source, created, updated) VALUES (?,?,?,?,'scheduled',?,?,?,?,?,?,?,?)",
@@ -581,3 +581,84 @@ class Scheduler:
 
     def extra_tick(self):
         """Phases 2-4 add slot filling, auto-pilot, evergreen and stats here."""
+
+
+# ================================================================ Phase 2: calendar, slots, caption variants
+RULES = {"youtube": {"title": 100, "caption": 4900, "tags": 5}, "tiktok": {"title": 0, "caption": 2200, "tags": 5},
+         "instagram": {"title": 0, "caption": 2200, "tags": 5}, "test": {"title": 100, "caption": 2200, "tags": 5}}
+
+
+def variant(meta, platform, tagset=""):
+    """Per-platform text: length limits + at most N hashtags (saved hashtag set added when chosen)."""
+    r = RULES.get(platform, RULES["test"])
+    tags = []
+    for t in (meta.get("hashtags", "") + " " + (tagset or "")).split():
+        if t.startswith("#") and t.lower() not in [x.lower() for x in tags]:
+            tags.append(t)
+    tags = tags[:r["tags"]]
+    body = meta.get("caption", "").split("\n\n#")[0].strip()
+    cap = (body + ("\n\n" + " ".join(tags) if tags else "")).strip()[:r["caption"]]
+    return {"title": (meta.get("title") or "")[:r["title"]] if r["title"] else "", "caption": cap, "hashtags": " ".join(tags),
+            "first_comment": meta.get("first_comment", "")}
+
+
+def tagsets():
+    return store.get_setting("social_tagsets", {}) or {}
+
+
+def save_tagsets(d):
+    clean = {}
+    for name, tags in (d or {}).items():
+        name = str(name).strip()[:40]
+        t = " ".join(x for x in str(tags).split() if x.startswith("#"))[:300]
+        if name and t:
+            clean[name] = t
+    store.set_setting("social_tagsets", clean)
+    return clean
+
+
+def set_slots(aid, times, limit):
+    import re
+    ok_times = sorted({t for t in times if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t)})
+    with store.connect() as con:
+        con.execute("UPDATE social_accounts SET slots=?, daily_limit=? WHERE id=?",
+                    (json.dumps(ok_times), max(1, min(20, int(limit))), aid))
+    return ok_times
+
+
+def _day_start(t):
+    lt = time.localtime(t)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def fill_slots(days=7, source="slots", root_ids=None):
+    """Fill each account's free slots for the next N days: highest score first, never a moment twice per account,
+    never the same moment back to back, at most daily_limit posts per account per day. Returns how many were planned."""
+    made = 0
+    cand = [r for r in line() if root_ids is None or r["id"] in root_ids]
+    for a in accounts():
+        if a["status"] != "connected":
+            continue
+        planned = _rows("SELECT root_id, scheduled_at FROM social_posts WHERE account_id=? AND status IN ('scheduled','posting','posted')", (a["id"],))
+        taken = {p["root_id"] for p in planned}
+        times = {round(p["scheduled_at"]) for p in planned if p["scheduled_at"]}
+        last_root = None
+        for d in range(days):
+            day = _day_start(now()) + d * 86400
+            n_day = sum(1 for p in planned if p["scheduled_at"] and day <= p["scheduled_at"] < day + 86400)
+            for slot in a["slots"]:
+                hh, mm = map(int, slot.split(":"))
+                lt = time.localtime(day)
+                when = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+                if when <= now() + 60 or round(when) in times or n_day >= a["daily_limit"]:
+                    continue
+                pick = next((r for r in cand if r["id"] not in taken and r["id"] != last_root and not already_posted(r["id"], a["id"])), None)
+                if not pick:
+                    break
+                try:
+                    schedule(pick["id"], a["id"], when, source=source)
+                except store.Bad:
+                    taken.add(pick["id"])
+                    continue
+                taken.add(pick["id"]); times.add(round(when)); last_root = pick["id"]; n_day += 1; made += 1
+    return made

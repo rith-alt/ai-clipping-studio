@@ -720,3 +720,16 @@ img { content-visibility: auto; }
 .postrow p { margin: 2px 0 0; } .postrow.st-failed { border-left: 3px solid var(--rose); } .postrow.st-posted { border-left: 3px solid var(--sage); }
 .postrow.st-scheduled { border-left: 3px solid var(--gold); }
 .steps { padding-left: 20px; margin: 12px 0; color: var(--text); } .steps li { margin-bottom: 6px; } code { background: var(--input); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
+
+.calbar { gap: 8px; flex-wrap: wrap; } .callabel { min-width: 130px; text-align: center; }
+.calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.calday { min-height: 120px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 6px; transition: border-color var(--t-micro); }
+.calgrid.month .calday { min-height: 84px; } .calday.dim { opacity: .45; } .calday.today { border-color: rgb(var(--accent-rgb) / .6); }
+.calday.over { border-color: var(--gold); background: rgb(var(--accent-rgb) / .06); }
+.calhead { font-size: 12px; color: var(--muted); margin-bottom: 4px; } .calday.today .calhead { color: var(--gold); }
+.calchip { display: block; font-size: 11.5px; padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid var(--line); border-left: 3px solid var(--pc, var(--gold)); background: var(--card); color: var(--text); }
+.calchip.st-failed { border-color: rgb(var(--rose-rgb) / .6); } .calchip.st-posted { opacity: .8; } .calicon { margin-right: 4px; }
+.slotrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.slotrow .slottimes { width: 220px; } .slotrow .slotlimit { width: 70px; } .tagset .tsname { width: 160px; }
+@media (max-width: 700px) { .calgrid { grid-template-columns: 1fr; } .calgrid.month { grid-template-columns: repeat(7, minmax(0, 1fr)); } .calgrid.month .calchip { font-size: 0; padding: 3px; } }

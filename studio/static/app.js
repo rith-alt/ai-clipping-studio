@@ -997,6 +997,102 @@ $("#shwGo").onclick = async () => {
   } catch (err) { $("#shwMsg").className = "err small"; $("#shwMsg").textContent = err.message; }
 };
 
+// ---------- Social hub: calendar (week + month), slots, auto-fill, editing ----------
+const cal = { view: "week", start: null };
+const ICONS = { scheduled: "⏱", posting: "…", posted: "✓", failed: "⚠" };
+function weekStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function renderSocialExtras() {
+  if (!cal.start) cal.start = weekStart(new Date());
+  const accOpts = SH.accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+  const days = [];
+  if (cal.view === "week") for (let i = 0; i < 7; i++) { const d = new Date(cal.start); d.setDate(d.getDate() + i); days.push(d); }
+  else { const m = new Date(cal.start.getFullYear(), cal.start.getMonth(), 1), g = weekStart(m);
+    for (let i = 0; i < 42; i++) { const d = new Date(g); d.setDate(d.getDate() + i); days.push(d); } }
+  const label = cal.view === "week" ? `${days[0].toLocaleDateString([], { day: "numeric", month: "short" })} – ${days[6].toLocaleDateString([], { day: "numeric", month: "short" })}`
+    : cal.start.toLocaleDateString([], { month: "long", year: "numeric" });
+  const today = new Date().toDateString();
+  $("#shCalWrap").innerHTML = `<div class="card"><div class="row between"><h2>Calendar</h2>
+      <div class="row nomargin calbar"><div class="seg" id="calView"><button type="button" data-v="week" class="${cal.view === "week" ? "on" : ""}">Week</button><button type="button" data-v="month" class="${cal.view === "month" ? "on" : ""}">Month</button></div>
+      <button class="iconbtn" id="calPrev" type="button" aria-label="Earlier">&lsaquo;</button><b class="callabel">${label}</b><button class="iconbtn" id="calNext" type="button" aria-label="Later">&rsaquo;</button>
+      ${SH.accounts.length ? `<label class="inline small">Drop onto <select id="calAcc">${accOpts}</select></label><button id="calFill" class="btn primary" type="button">Fill my slots automatically</button>` : ""}</div></div>
+    <p class="explain">Drag a clip from the posting line onto a day (it gets that account's next free slot), drag a planned post to another day, or click it.</p>
+    <div class="calgrid ${cal.view}">${days.map((d) => {
+      const s0 = d.getTime() / 1000, ps = SH.posts.filter((p) => { const t = p.posted_at || p.scheduled_at; return t >= s0 && t < s0 + 86400; });
+      return `<div class="calday ${d.toDateString() === today ? "today" : ""} ${cal.view === "month" && d.getMonth() !== cal.start.getMonth() ? "dim" : ""}" data-day="${s0}">
+        <div class="calhead">${d.toLocaleDateString([], cal.view === "week" ? { weekday: "short", day: "numeric" } : { day: "numeric" })}</div>
+        ${ps.map((p) => `<div class="chip calchip st-${p.status}" draggable="${p.status === "scheduled"}" data-id="${p.id}" data-c="${p.platform}" title="${esc(p.clip_title)} · ${esc(p.account || "")} · ${PSTAT[p.status]}">
+          <span class="calicon">${ICONS[p.status] || ""}</span>${new Date((p.posted_at || p.scheduled_at) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} ${esc((p.clip_title || "").slice(0, cal.view === "week" ? 26 : 12))}</div>`).join("")}</div>`;
+    }).join("")}</div></div>
+    <div class="card"><h2>Posting slots</h2><p class="explain">The times each account posts when you press "Fill my slots automatically" (or auto-pilot). Best clips first, at most this many a day.</p>
+      ${SH.accounts.map((a) => `<div class="slotrow" data-id="${a.id}"><b>${esc(a.name)}</b><input class="slottimes" value="${esc(a.slots.join(", "))}" aria-label="Times">
+        <label class="inline small">max a day <input class="slotlimit" type="number" min="1" max="20" value="${a.daily_limit}"></label><button class="btn small slotsave" type="button">Save</button></div>`).join("") || '<p class="muted">Add an account first.</p>'}</div>
+    <div class="card"><h2>Saved hashtag sets</h2><p class="explain">Reuse a group of hashtags when you change a planned post. Each platform keeps at most 5 tags.</p>
+      <div id="tagsetList">${Object.entries(SH.tagsets || {}).map(([n, t]) => `<div class="row tight tagset"><input class="tsname" value="${esc(n)}"><input class="tstags grow" value="${esc(t)}"></div>`).join("")}
+      <div class="row tight tagset"><input class="tsname" placeholder="Name, e.g. Gaming"><input class="tstags grow" placeholder="#gaming #clips #shorts"></div></div>
+      <div class="row end"><button id="tsSave" class="btn small" type="button">Save sets</button></div></div>`;
+  $$(".calchip").forEach((c) => c.style.setProperty("--pc", (SH.platforms[c.dataset.c] || {}).color || "#888"));
+  $$("#calView button").forEach((b) => (b.onclick = () => { cal.view = b.dataset.v; cal.start = b.dataset.v === "week" ? weekStart(new Date()) : new Date(new Date().getFullYear(), new Date().getMonth(), 1); renderSocialExtras(); }));
+  $("#calPrev").onclick = () => { cal.view === "week" ? cal.start.setDate(cal.start.getDate() - 7) : cal.start.setMonth(cal.start.getMonth() - 1); renderSocialExtras(); };
+  $("#calNext").onclick = () => { cal.view === "week" ? cal.start.setDate(cal.start.getDate() + 7) : cal.start.setMonth(cal.start.getMonth() + 1); renderSocialExtras(); };
+  if ($("#calFill")) $("#calFill").onclick = async () => { try { const r = await api("/api/social/fill", { method: "POST", body: { days: 7 } }); toast(r.planned ? `${r.planned} post(s) planned into free slots.` : "No free slots or no clips left to plan."); loadSocial(); } catch (e) { toast(e.message, true); } };
+  $$("#shLine .lineitem").forEach((it) => (it.ondragstart = (e) => e.dataTransfer.setData("text/plain", `clip:${it.dataset.id}`)));
+  $$(".calchip[draggable=true]").forEach((c) => (c.ondragstart = (e) => e.dataTransfer.setData("text/plain", `post:${c.dataset.id}`)));
+  $$(".calchip").forEach((c) => (c.onclick = () => calChipMenu(c.dataset.id)));
+  $$(".calday").forEach((d) => {
+    d.ondragover = (e) => { e.preventDefault(); d.classList.add("over"); };
+    d.ondragleave = () => d.classList.remove("over");
+    d.ondrop = async (e) => {
+      e.preventDefault(); d.classList.remove("over");
+      const [kind, id] = e.dataTransfer.getData("text/plain").split(":"), day = Number(d.dataset.day);
+      try {
+        if (kind === "clip") await api("/api/social/schedule", { method: "POST", body: { root_id: Number(id), account_id: Number($("#calAcc").value), when: slotOn(day, Number($("#calAcc").value)) } });
+        if (kind === "post") { const p = SH.posts.find((x) => String(x.id) === id), t = new Date(p.scheduled_at * 1000), nd = new Date(day * 1000);
+          nd.setHours(t.getHours(), t.getMinutes(), 0, 0); await api(`/api/social/posts/${id}/move`, { method: "POST", body: { when: nd.getTime() / 1000 } }); }
+        markSaved(); loadSocial();
+      } catch (err) { toast(err.message, true); }
+    };
+  });
+  $$(".slotsave").forEach((b) => (b.onclick = async () => { const r = b.closest(".slotrow");
+    try { await api(`/api/social/accounts/${r.dataset.id}/slots`, { method: "PUT", body: { slots: r.querySelector(".slottimes").value.split(/[ ,;]+/).filter(Boolean), daily_limit: Number(r.querySelector(".slotlimit").value) } }); markSaved(); loadSocial(); }
+    catch (e) { toast(e.message, true); } }));
+  $("#tsSave").onclick = async () => { const sets = {}; $$("#tagsetList .tagset").forEach((r) => { const n = r.querySelector(".tsname").value.trim(); if (n) sets[n] = r.querySelector(".tstags").value; });
+    try { await api("/api/social/tagsets", { method: "PUT", body: { tagsets: sets } }); markSaved(); loadSocial(); } catch (e) { toast(e.message, true); } };
+  if (typeof renderSocialPhase3 === "function") renderSocialPhase3();
+}
+function slotOn(day, aid) {
+  const a = SH.accounts.find((x) => x.id === aid) || { slots: ["12:00"] }, taken = new Set(SH.posts.filter((p) => p.account_id === aid).map((p) => Math.round(p.scheduled_at)));
+  for (const s of a.slots.length ? a.slots : ["12:00"]) { const [h, m] = s.split(":").map(Number), d = new Date(day * 1000); d.setHours(h, m, 0, 0);
+    const t = Math.round(d.getTime() / 1000); if (t > Date.now() / 1000 + 60 && !taken.has(t)) return t; }
+  const d = new Date(day * 1000); d.setHours(20, 0, 0, 0); return Math.max(d.getTime() / 1000, Date.now() / 1000 + 120);
+}
+async function calChipMenu(id) {
+  const p = SH.posts.find((x) => String(x.id) === String(id)); if (!p) return;
+  if (p.status === "scheduled" || p.status === "failed") {
+    const box = $("#shPosts").querySelector(`[data-id="${id}"]`); if (box) box.closest(".postrow").scrollIntoView({ block: "center", behavior: "smooth" });
+    openPostEdit(p);
+  } else if (p.url) window.open(p.url, "_blank", "noopener");
+  else toast(`${PSTAT[p.status]}: ${p.clip_title}`);
+}
+function openPostEdit(p) {
+  const ts = Object.keys(SH.tagsets || {});
+  $("#exClip").textContent = "";
+  const m = document.createElement("div"); m.className = "modal"; m.id = "postEdit";
+  m.innerHTML = `<div class="card modal-card wizard"><div class="row between nomargin"><h2>Change this post</h2><button class="iconbtn pe-x" type="button" aria-label="Close">&times;</button></div>
+    <p class="muted small">${esc(p.account || "")} · ${esc(p.platform_name || "")} · ${dt(p.scheduled_at)}</p>
+    ${p.platform === "youtube" || p.platform === "test" ? `<label>YouTube title (max 100) <input class="pe-title" maxlength="100" value="${esc(p.title || "")}"></label>` : ""}
+    <label>Caption <textarea class="pe-cap" rows="5">${esc(p.caption || "")}</textarea></label>
+    <label>Hashtag set <select class="pe-ts"><option value="">Keep the clip's own hashtags</option>${ts.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label>
+    <label>First comment (optional) <input class="pe-fc" maxlength="500" value="${esc(p.first_comment || "")}" placeholder="e.g. What would you have done?"></label>
+    <p class="muted small">The first comment is saved with the post; it is placed where the platform allows it.</p>
+    <div class="row end"><button class="btn ghost pe-cancel" type="button">Cancel this post</button><button class="btn pe-now" type="button">Post now</button><button class="btn primary pe-save" type="button">Save</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.querySelector(".pe-x").onclick = close;
+  m.querySelector(".pe-save").onclick = async () => { try { await api(`/api/social/posts/${p.id}`, { method: "PUT", body: { title: m.querySelector(".pe-title")?.value || "", caption: m.querySelector(".pe-cap").value, hashtags: p.hashtags || "", tagset: m.querySelector(".pe-ts").value, first_comment: m.querySelector(".pe-fc").value } }); markSaved(); close(); loadSocial(); } catch (e) { toast(e.message, true); } };
+  m.querySelector(".pe-now").onclick = async () => { await api(`/api/social/posts/${p.id}/now`, { method: "POST", body: {} }).catch((e) => toast(e.message, true)); close(); setTimeout(loadSocial, 800); };
+  m.querySelector(".pe-cancel").onclick = async () => { await api(`/api/social/posts/${p.id}/cancel`, { method: "POST", body: {} }).catch((e) => toast(e.message, true)); close(); loadSocial(); };
+}
+
 // ---------- Home ----------
 function setAdv(open) {
   $("#navAdv").classList.toggle("hidden", !open);
