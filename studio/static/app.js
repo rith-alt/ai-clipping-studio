@@ -442,36 +442,72 @@ function wireGallery() {
   });
 }
 
-// ---------- clip editor: preview, inspector, timeline (the cut itself uses the existing re-cut job) ----------
-const ed = { id: null, rootId: null, start: 0, dur: 0, fps: 30, inT: 0, outT: 0, zoom: 1, sel: "play", undo: [], redo: [], hist: [], strip: null };
+// ---------- clip editor: non-destructive (2026-11-20) ----------
+// Every change shows at once in the preview: only In-Out plays, the hook and captions are a live overlay, effects
+// are shown with CSS. Nothing renders or queues while you edit: the changes are an edit list (kept in the clip's
+// info file). Save (Ctrl+S) renders ONCE; the new file replaces the shown version on the same card.
+const ed = { id: null, rootId: null, base: 0, dur: 0, fps: 30, inT: 0, outT: 0, zoom: 1, sel: "play", undo: [], redo: [], hist: [],
+  st: { layout: "", hook: "", hook_off: true, cap_style: "", fx: {} }, savedSnap: null, videoSnap: null, words: [], groups: [], job: null, data: null };
+const FX_KEY_WORDS = new Set("no way what wow insane crazy unreal huge never always best worst first last dead win won lost lose omg bro yo stop wait run go money broke million crash fail help why how".split(" "));
+const FX_EMOJI = { crazy: "🤯", insane: "🤯", unreal: "🤯", wow: "😮", omg: "😱", dead: "💀", laugh: "😂", haha: "😂", lol: "😂", fire: "🔥", money: "💰", win: "🏆", won: "🏆", crash: "💥", no: "😳" };
+const FX_HEARD = { fx_music: "Music bed", fx_sfx: "Sound effects", fx_voice: "Voice effect" };
 const tc = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.round((t % 1) * 30) % 30;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`; };
 const edV = () => $("#edVideo");
-async function openEditor(id) {
-  const c = libClips.find((x) => x.id === id) || {};
+const edSnap = () => ({ inT: ed.inT, outT: ed.outT, layout: ed.st.layout, hook: ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx } });
+function edApply(s) { ed.inT = s.inT; ed.outT = s.outT; ed.st = { layout: s.layout, hook: s.hook, hook_off: s.hook_off, cap_style: s.cap_style, fx: { ...s.fx } }; }
+const edSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const edDirty = () => !!ed.savedSnap && !edSame(edSnap(), ed.savedSnap);
+const edState = () => ({ start: +(ed.base + ed.inT).toFixed(2), end: +(ed.base + ed.outT).toFixed(2), layout: ed.st.layout,
+  hook: ed.st.hook_off ? "" : ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx } });
+const fxWord = (w) => String(w || "").toLowerCase().replace(/[^a-z']/g, "");
+function edFromServer(s, fxBase) {                 // server state (source times) -> editor snapshot (clip times)
+  const fx = {}; Object.keys(ed.data.fx_names).forEach((k) => (fx[k] = k in (s.fx || {}) ? !!s.fx[k] : !!(fxBase || {})[k]));
+  const fr = (t) => Math.round(t * ed.fps) / ed.fps;
+  const outT = Math.abs(s.end - ed.base - ed.dur) < 0.25 ? ed.dur : fr(s.end - ed.base);
+  return { inT: Math.abs(s.start - ed.base) < 0.02 ? 0 : fr(s.start - ed.base), outT, layout: s.layout || "", hook: s.hook || "",
+    hook_off: !!s.hook_off || !s.hook, cap_style: s.cap_style || "", fx };
+}
+async function openEditor(id, reopen) {
+  const c = libClips.find((x) => x.id === id || (x.family_ids || []).includes(id)) || {};
+  const zoom = reopen ? ed.zoom : 1;
   go("editor");
   $("#edShimmer").classList.remove("hidden");
   let d, r;
-  try { d = await api(`/api/clips/${id}/postpack`); r = await api(`/api/clips/${id}/recut`); }
+  try { [d, r] = await Promise.all([api(`/api/clips/${id}/edits`), api(`/api/clips/${id}/recut`)]); }
   catch (err) { toast(`Could not open this clip: ${err.message}`, true); go("library"); return; }
-  Object.assign(ed, { id, best: d.best_id, rootId: d.root_id, start: r.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom: 1, sel: "play",
-    lo: 0, hi: 0, srcEnd: r.end, srcMin: r.min, srcMax: r.max, maxLen: r.max_len });
-  $("#pageTitle").textContent = `Editor · ${c.title || d.best_name}`;
+  Object.assign(ed, { id, rootId: d.root_id, best: d.shown_id, base: d.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom, sel: "play",
+    lo: 0, hi: 0, srcMin: r.min, srcMax: r.max, maxLen: r.max_len, words: d.words || [], data: d, savedSnap: null, videoSnap: null, job: d.job ? d.job.id : null });
+  $("#pageTitle").textContent = `Editor · ${c.title || c.name || "clip"}`;
   const v = edV();
-  v.src = `/media/${d.best_id}`;
+  v.src = `/media/${d.clean_id}`;                   // the version WITHOUT burned captions: captions are a live overlay
   v.onloadedmetadata = () => {
-    ed.dur = v.duration || (r.end - r.start); ed.outT = ed.dur; $("#edDur").textContent = tc(ed.dur);
+    ed.dur = v.duration || (d.end - d.start); $("#edDur").textContent = tc(ed.dur);
+    ed.videoSnap = edFromServer(d.saved);
+    edApply(ed.videoSnap); ed.savedSnap = edSnap();
+    if (d.pending && d.job) { edApply(edFromServer(d.pending, d.saved.fx)); ed.savedSnap = edSnap(); }   // a Save is being made
     // room before / after the clip that still exists in the recording or VOD (at most 5 s each side)
-    ed.lo = -Math.min(5, r.min != null ? Math.max(0, r.start - r.min) : 5);
-    ed.hi = ed.dur + Math.min(5, r.max != null ? Math.max(0, r.max - r.end) : 5);
-    $("#edShimmer").classList.add("hidden"); edLayout(); edRecord("Opened the clip");
+    ed.lo = -Math.min(5, r.min != null ? Math.max(0, ed.base - r.min) : 5);
+    ed.hi = ed.dur + Math.min(5, r.max != null ? Math.max(0, r.max - (ed.base + ed.dur)) : 5);
+    edInspector(c, d);
+    $("#edShimmer").classList.add("hidden");
+    edRecord("Opened the clip");
+    if (d.draft) {
+      ed.undo.push(edSnap()); edApply(edFromServer(d.draft, d.saved.fx)); edRecord("Your unsaved changes (kept from last time)");
+      if (!reopen) toast("Your unsaved changes are back. Press Save to make them, or Discard changes.");
+    }
+    $("#edZoom").value = ed.zoom;
+    edLayout(); edRefresh(true); edCaptionGroups(); edOvBox(); edJobWatch();
   };
-  v.ontimeupdate = edPlayhead;
-  v.onplay = v.onpause = () => { $("#edPlay").innerHTML = v.paused ? "&#9654;" : "&#10074;&#10074;"; };
-  $("#tlStrip").style.backgroundImage = `url(/api/clips/${d.best_id}/strip.jpg)`;
-  api(`/api/clips/${d.best_id}/wave`).then((w) => { ed.peaks = w.peaks; edWave(); }).catch(() => {});
-  edInspector(c, d);
-  $("#edZoom").value = 1;
+  v.ontimeupdate = () => { edPlayhead(); edOverlay(); };
+  v.onplay = v.onpause = () => { $("#edPlay").innerHTML = v.paused ? "&#9654;" : "&#10074;&#10074;"; if (!v.paused) edTick(); };
+  $("#tlStrip").style.backgroundImage = `url(/api/clips/${d.clean_id}/strip.jpg)`;
+  ed.peaks = null;
+  api(`/api/clips/${d.clean_id}/wave`).then((w) => { ed.peaks = w.peaks; edWave(); }).catch(() => {});
+}
+function edTick() {                                 // smooth overlay while playing (timeupdate is only ~4 per second)
+  const v = edV(); if (page !== "editor" || v.paused) return;
+  edPlayhead(); edOverlay(); requestAnimationFrame(edTick);
 }
 function pps() { return ($("#tlScroll").clientWidth * ed.zoom) / Math.max(0.1, ed.hi - ed.lo); }
 const t2x = (t) => (t - ed.lo) * pps(), x2t = (x) => Math.min(ed.hi, Math.max(ed.lo, ed.lo + x / pps()));
@@ -484,7 +520,7 @@ function edLayout() {
   $("#tlWave").style.left = `${x0}px`;
   $("#tlPadL").style.width = `${x0}px`; $("#tlPadR").style.left = `${x1}px`; $("#tlPadR").style.width = `${w - x1}px`;
   const before = Math.max(0, -ed.inT), after = Math.max(0, ed.outT - ed.dur);
-  $("#edExtra").textContent = before || after ? `${before ? `+${before.toFixed(1)} s before` : ""}${before && after ? " and " : ""}${after ? `+${after.toFixed(1)} s after` : ""} the clip (taken from the recording when you make the cut)` : "";
+  $("#edExtra").textContent = before || after ? `${before ? `+${before.toFixed(1)} s before` : ""}${before && after ? " and " : ""}${after ? `+${after.toFixed(1)} s after` : ""} the clip (taken from the recording when you Save)` : "";
   const xi = t2x(ed.inT), xo = t2x(ed.outT);
   $("#hIn").style.left = `${xi}px`; $("#hOut").style.left = `${xo}px`;
   $("#tlSel").style.left = `${xi}px`; $("#tlSel").style.width = `${xo - xi}px`;
@@ -492,9 +528,8 @@ function edLayout() {
   $("#edIn").textContent = (ed.inT < 0 ? "-" : "") + tc(Math.abs(ed.inT)); $("#edOut").textContent = tc(ed.outT); $("#edLen").textContent = `${(ed.outT - ed.inT).toFixed(2)} s`;
   const span = ed.hi - ed.lo, step = ed.zoom * $("#tlScroll").clientWidth / span > 60 ? 1 : span > 40 ? 5 : 2;
   let marks = "";
-  for (let t = Math.ceil(ed.lo / step) * step; t <= ed.hi + 0.01; t += step) marks += `<span style="left:${t2x(t)}px">${t < 0 ? "-" : ""}${tc(Math.abs(t)).slice(0, 5)}</span>`;
-  $("#tlRuler").innerHTML = "";
-  $("#tlRuler").insertAdjacentHTML("beforeend", marks.replace(/style="left:([\d.]+)px"/g, 'data-x="$1"'));
+  for (let t = Math.ceil(ed.lo / step) * step; t <= ed.hi + 0.01; t += step) marks += `<span data-x="${t2x(t)}">${t < 0 ? "-" : ""}${tc(Math.abs(t)).slice(0, 5)}</span>`;
+  $("#tlRuler").innerHTML = marks;
   $$("#tlRuler span").forEach((s) => (s.style.left = `${s.dataset.x}px`));
   edWave(); edPlayhead();
 }
@@ -518,39 +553,55 @@ function snapT(t) {
   for (const s of [edV().currentTime, 0, ed.dur, ed.lo, ed.hi, ed.inT, ed.outT]) if (Math.abs(t - s) < tol) return s;
   return t;
 }
-function edSet(which, t, label) {
-  const before = { inT: ed.inT, outT: ed.outT };
+function edSetRaw(which, t) {
   t = Math.round(t * ed.fps) / ed.fps;
   if (which === "in") ed.inT = Math.min(Math.max(ed.lo, t), ed.outT - 1);
   else ed.outT = Math.max(Math.min(ed.hi, t), ed.inT + 1);
-  if (label && (before.inT !== ed.inT || before.outT !== ed.outT)) { ed.undo.push(before); ed.redo = []; edRecord(label); }
-  edLayout(); edDraftSave();
 }
+function edChange(label, fn) {                      // one change: undo step + live preview (nothing is rendered)
+  const before = edSnap(); fn();
+  if (edSame(before, edSnap())) return false;
+  ed.undo.push(before); ed.redo = []; edRecord(label); edLayout(); edRefresh();
+  return true;
+}
+const edSet = (which, t, label) => edChange(label, () => edSetRaw(which, t));
 function edRecord(label) {
-  ed.hist.push({ label, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), inT: ed.inT, outT: ed.outT });
+  ed.hist.push({ label, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), snap: edSnap() });
   $("#undoBtn").disabled = !ed.undo.length; $("#redoBtn").disabled = !ed.redo.length;
-  if (typeof renderHistory === "function") renderHistory();
+  renderHistory();
 }
 function renderHistory() {                         // visual undo history: click a step to go back to it
   const ol = document.querySelector("#edHist"); if (!ol) return;
   ol.innerHTML = ed.hist.slice(-30).map((h, i, arr) => `<li data-i="${ed.hist.length - arr.length + i}" class="${i === arr.length - 1 ? "cur" : ""}"><span>${esc(h.label)}</span><time>${h.at}</time></li>`).reverse().join("");
-  ol.querySelectorAll("li").forEach((li) => (li.onclick = () => { const h = ed.hist[Number(li.dataset.i)];
-    if (h.inT === ed.inT && h.outT === ed.outT) return; ed.undo.push({ inT: ed.inT, outT: ed.outT }); ed.redo = [];
-    ed.inT = h.inT; ed.outT = h.outT; edLayout(); edRecord(`Back to: ${h.label}`); edDraftSave(); }));
+  ol.querySelectorAll("li").forEach((li) => (li.onclick = () => { const h = ed.hist[Number(li.dataset.i)]; edChange(`Back to: ${h.label}`, () => edApply(h.snap)); }));
 }
-function edUndo() { if (!ed.undo.length) return; ed.redo.push({ inT: ed.inT, outT: ed.outT }); Object.assign(ed, ed.undo.pop()); edLayout(); edRecord("Undo"); edDraftSave(); }
-function edRedo() { if (!ed.redo.length) return; ed.undo.push({ inT: ed.inT, outT: ed.outT }); Object.assign(ed, ed.redo.pop()); edLayout(); edRecord("Redo"); edDraftSave(); }
-function edDraftSave() {                            // auto-save of the trim draft (this browser), shown as "Saved"
-  try { localStorage.setItem(`cs_trim_${ed.rootId}`, JSON.stringify({ inT: ed.inT, outT: ed.outT })); } catch {}
-  clearTimeout(timers.edsave); timers.edsave = setTimeout(() => markSaved("Saved"), 400);
+function edUndo() { if (!ed.undo.length) return; ed.redo.push(edSnap()); edApply(ed.undo.pop()); edRecord("Undo"); edLayout(); edRefresh(); }
+function edRedo() { if (!ed.redo.length) return; ed.undo.push(edSnap()); edApply(ed.redo.pop()); edRecord("Redo"); edLayout(); edRefresh(); }
+function edRefresh(first) {                         // after any change: unsaved badge, inspector, overlay, keep the edit list
+  const dirty = edDirty();
+  $("#edDirty").classList.toggle("hidden", !dirty);
+  $("#edSave").disabled = !dirty; $("#edDiscard").disabled = !dirty;
+  $("#edSave").textContent = ed.job && dirty ? "Save again" : "Save";
+  edSyncInspector(); edCaptionGroups(); edOverlay();
+  if (first) return;
+  clearTimeout(timers.eddraft); timers.eddraft = setTimeout(edDraftPut, 600);
+}
+async function edDraftPut() {                       // the edit list goes in the clip's info file (nothing renders)
+  clearTimeout(timers.eddraft);
+  if (!ed.rootId) return;
+  const dirty = edDirty();
+  try {
+    await api(`/api/clips/${ed.rootId}/edits`, { method: "PUT", body: { draft: dirty ? edState() : null, changes: ed.hist.map((h) => ({ what: h.label, at: h.at })) } });
+    markSaved(dirty ? "Changes kept (not saved yet)" : "Saved");
+  } catch {}
 }
 function dragHandle(el, which) {
   el.addEventListener("pointerdown", (e) => {
     e.preventDefault(); el.setPointerCapture(e.pointerId); ed.sel = which; el.focus();
-    const start = { inT: ed.inT, outT: ed.outT }, box = $("#tlInner").getBoundingClientRect();
-    const move = (ev) => { const t = snapT(x2t(ev.clientX - box.left)); edSet(which, t); edV().currentTime = Math.min(ed.dur, Math.max(0, which === "in" ? ed.inT : ed.outT)); };
+    const start = edSnap(), box = $("#tlInner").getBoundingClientRect();
+    const move = (ev) => { edSetRaw(which, snapT(x2t(ev.clientX - box.left))); edLayout(); edV().currentTime = Math.min(ed.dur, Math.max(0, which === "in" ? ed.inT : ed.outT)); };
     const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
-      if (start.inT !== ed.inT || start.outT !== ed.outT) { ed.undo.push(start); ed.redo = []; edRecord(which === "in" ? "Moved the start" : "Moved the end"); } };
+      if (!edSame(start, edSnap())) { ed.undo.push(start); ed.redo = []; edRecord(which === "in" ? "Moved the start" : "Moved the end"); edRefresh(); } };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
   });
   el.addEventListener("focus", () => (ed.sel = which));
@@ -559,7 +610,7 @@ dragHandle($("#hIn"), "in"); dragHandle($("#hOut"), "out");
 $("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag on the timeline moves the playhead
   if (e.target.closest(".tl-h")) return;
   const box = $("#tlInner").getBoundingClientRect(); ed.sel = "play";
-  const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(ev.clientX - box.left)))); edPlayhead(); };
+  const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(ev.clientX - box.left)))); edPlayhead(); edOverlay(); };
   seek(e); const el = $("#tlInner"); el.setPointerCapture(e.pointerId);
   const up = () => { el.removeEventListener("pointermove", seek); el.removeEventListener("pointerup", up); };
   el.addEventListener("pointermove", seek); el.addEventListener("pointerup", up);
@@ -572,6 +623,11 @@ $("#tlInner").addEventListener("pointermove", (e) => {            // hover previ
   th.style.backgroundImage = $("#tlStrip").style.backgroundImage; th.style.backgroundSize = "2400% 100%"; th.style.backgroundPosition = `${k / 23 * 100}% 0`;
 });
 $("#tlInner").addEventListener("pointerleave", () => $("#tlHover").classList.remove("on"));
+function edZoomTo(z) {                             // zoom, keeping the playhead in view
+  const sc = $("#tlScroll"), v = edV();
+  ed.zoom = Math.min(12, Math.max(1, z)); $("#edZoom").value = ed.zoom; edLayout();
+  sc.scrollLeft = ed.zoom === 1 ? 0 : t2x(v.currentTime) - sc.clientWidth / 2;
+}
 $("#tlScroll").addEventListener("wheel", (e) => {                 // Ctrl + wheel = zoom around the mouse
   if (!e.ctrlKey) return;
   e.preventDefault();
@@ -580,35 +636,143 @@ $("#tlScroll").addEventListener("wheel", (e) => {                 // Ctrl + whee
   sc.scrollLeft = t2x(t) - (e.clientX - box.left);
 }, { passive: false });
 $("#edZoom").oninput = () => { ed.zoom = Number($("#edZoom").value); edLayout(); };
-$("#edZoomIn").onclick = () => { ed.zoom = Math.min(12, ed.zoom * 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
-$("#edZoomOut").onclick = () => { ed.zoom = Math.max(1, ed.zoom / 1.5); $("#edZoom").value = ed.zoom; edLayout(); };
+$("#edZoomIn").onclick = () => edZoomTo(ed.zoom * 1.5);
+$("#edZoomOut").onclick = () => edZoomTo(ed.zoom / 1.5);
 $("#edPlay").innerHTML = "&#9654;";
-$("#edPlay").onclick = () => { const v = edV(); if (v.paused) { if (v.currentTime >= Math.min(ed.outT, ed.dur) - 0.05) v.currentTime = Math.max(0, ed.inT); v.play(); } else v.pause(); };
-$("#edBack").onclick = () => { edV().pause(); go("library"); };
-$("#edCut").onclick = async () => {
-  const a = ed.start + ed.inT, b = ed.start + ed.outT, btn = $("#edCut");
-  if (ed.maxLen && b - a > ed.maxLen + 0.01) { toast(`A clip can be at most ${ed.maxLen} s long (Settings > Clip length). Make the selection a bit shorter.`, true); return; }
-  btn.disabled = true;
-  try { await api(`/api/clips/${ed.id}/recut`, { method: "POST", body: { start: a, end: b } });
-    toast(`New cut (${(ed.outT - ed.inT).toFixed(1)} s) is being made. The old version is kept.`); markSaved("Cut queued"); pollJobs(); }
-  catch (err) { toast(err.message, true); }
-  btn.disabled = false;
+$("#edPlay").onclick = () => {                       // plays only the In-Out part
+  const v = edV();
+  if (v.paused) { const a = Math.max(0, ed.inT), b = Math.min(ed.outT, ed.dur); if (v.currentTime < a - 0.02 || v.currentTime >= b - 0.05) v.currentTime = a; v.play(); }
+  else v.pause();
 };
+$("#edBack").onclick = () => {
+  edV().pause();
+  if (edDirty()) { edDraftPut(); toast("Your changes are kept (not saved yet). Open the editor again to Save or Discard them."); }
+  go("library");
+};
+// ----- live preview overlay: hook, captions, effects (CSS) -----
+function edOvBox() {                                // the overlay sits exactly on the video picture
+  const v = edV(), box = $("#edOv"), pv = v.parentElement.getBoundingClientRect();
+  if (!v.videoWidth || !pv.width) return;
+  const s = Math.min(pv.width / v.videoWidth, pv.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+  box.style.left = `${(pv.width - w) / 2}px`; box.style.top = `${(pv.height - h) / 2}px`;
+  box.style.width = `${w}px`; box.style.height = `${h}px`; box.style.setProperty("--u", `${h / 1920}px`);
+  const y = (ed.data && ed.data.caption_y) || 1450;
+  $("#edCapOv").style.top = `${(y / 1920) * 100}%`;
+  const hy = ed.data && ed.data.hook_y, hk = $("#edHookOv");          // the new hook sits where the old one is
+  hk.classList.toggle("at-y", !!hy); hk.style.top = hy ? `${(hy / 1920) * 100}%` : "";
+}
+function edCaptionGroups() {                       // words -> caption lines (as the captions will group them)
+  const n = ed.st.cap_style === "oneword" ? 1 : 3, out = [];
+  let g = [];
+  for (const w of ed.words) {
+    if (g.length && (g.length >= n || w.a - g[g.length - 1].b > 0.6)) { out.push(g); g = []; }
+    g.push(w);
+  }
+  if (g.length) out.push(g);
+  ed.groups = out; ed.capKey = "";
+}
+function edOverlay() {
+  if (!ed.dur || !ed.videoSnap) return;
+  const v = edV(), t = v.currentTime, st = ed.st, fx = st.fx, vs = ed.videoSnap, inside = t >= ed.inT - 0.01 && t <= ed.outT + 0.01;
+  // hook: shown live when you changed it (the old one is covered)
+  const hookChanged = st.hook_off !== vs.hook_off || (!st.hook_off && st.hook !== vs.hook);
+  const hk = $("#edHookOv"), hs = (ed.data.hook_seconds || 3) + Math.max(0, ed.inT);
+  hk.classList.toggle("hidden", !hookChanged || t > hs || !inside);
+  hk.classList.toggle("off", st.hook_off); hk.classList.toggle("anim", !!fx.fx_hook_anim && !st.hook_off);
+  hk.querySelector("span").textContent = st.hook_off ? "" : st.hook;
+  // captions: the line being said, in the chosen style
+  const cap = $("#edCapOv");
+  cap.className = `ov-cap s-${st.cap_style || "pop"}`;
+  const g = inside ? ed.groups.find((x) => t >= x[0].a - 0.05 && t <= x[x.length - 1].b + 0.25) : null;
+  let curKey = false;
+  if (!g) { if (ed.capKey !== "none") { cap.innerHTML = ""; ed.capKey = "none"; } }
+  else {
+    const states = g.map((w) => (t >= w.b ? "said" : t >= w.a ? "cur" : "next"));
+    const key = `${g[0].a}|${states.join("")}|${st.cap_style}|${fx.fx_keywords}|${fx.fx_emoji}`;
+    curKey = g.some((w, i) => states[i] === "cur" && FX_KEY_WORDS.has(fxWord(w.w)));
+    if (key !== ed.capKey) {
+      ed.capKey = key;
+      cap.innerHTML = g.map((w, i) => { const k = FX_KEY_WORDS.has(fxWord(w.w)), em = fx.fx_emoji && states[i] !== "next" ? FX_EMOJI[fxWord(w.w)] : "";
+        return `<span class="w ${states[i]}${k && fx.fx_keywords ? " key" : ""}">${esc(w.w)}${em ? ` <i class="emo">${em}</i>` : ""}</span>`; }).join(" ");
+    }
+  }
+  // picture effects on the key words: punch-in zoom, gentle shake
+  v.classList.toggle("fx-punch", !!fx.fx_punch && curKey);
+  v.classList.toggle("fx-shake", !!fx.fx_shake && curKey);
+  // what the preview cannot show: listed as small notes on the picture
+  const notes = [];
+  if (st.layout !== vs.layout) notes.push(`Layout: ${st.layout ? ed.data.layouts[st.layout] : "channel default"} (shown after Save)`);
+  if (!inside) notes.push("Outside your In-Out: not in the clip");
+  else if (ed.inT < 0 && t <= 0.05) notes.push("Extra seconds before: added from the recording when you Save");
+  Object.entries(FX_HEARD).forEach(([k, n]) => { if (fx[k] && !vs.fx[k]) notes.push(`${n}: heard after Save`); else if (!fx[k] && vs.fx[k]) notes.push(`${n} off after Save`); });
+  const nk = notes.join("|");
+  if (nk !== ed.noteKey) { ed.noteKey = nk; $("#edFxOv").innerHTML = notes.map((n) => `<span>${esc(n)}</span>`).join(""); }
+}
+window.addEventListener("resize", () => { if (page === "editor") { edLayout(); edOvBox(); } });
+// ----- Save (one render), Discard, render progress -----
+async function edSave() {
+  if (page !== "editor" || !ed.rootId || !ed.dur) return;
+  if (!edDirty()) { toast("Nothing to save: no changes since the last save."); return; }
+  if (ed.maxLen && ed.outT - ed.inT > ed.maxLen + 0.01) { toast(`A clip can be at most ${ed.maxLen} s long (Settings > Clip length). Make the selection a bit shorter.`, true); return; }
+  const btn = $("#edSave"); btn.disabled = true;
+  try {
+    const r = await api(`/api/clips/${ed.rootId}/edits/save`, { method: "POST", body: { state: edState() } });
+    ed.savedSnap = edSnap(); ed.job = r.job_id; clearTimeout(timers.eddraft);
+    toast(r.replaced ? "Updated the waiting save with your newest changes (still one render)." : "Saving: one render with all your changes. The card shows a ring until it is done.");
+    markSaved("Saving…"); edRefresh(true); edJobWatch(); pollJobs();
+  } catch (err) { toast(err.message, true); btn.disabled = !edDirty(); }
+}
+$("#edSave").onclick = edSave;
+$("#edDiscard").onclick = () => {
+  if (!edDirty()) return;
+  edChange("Discarded the changes", () => edApply(ed.savedSnap));
+  toast("Back to the saved version. Undo (Ctrl+Z) brings the changes back.");
+};
+const editPct = (j) => !j ? 0 : j.status === "queued" ? 0.06 : /step 2|caption|whisper|listening|burning|audio/i.test(j.progress || "") ? 0.72 : 0.32;
+const ringSvg = (pct) => `<svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="rbg" cx="18" cy="18" r="15.5"/><circle class="rfg" cx="18" cy="18" r="15.5" stroke-dasharray="${(pct * 97.4).toFixed(1)} 97.4" transform="rotate(-90 18 18)"/></svg>`;
+function edJobShow(j) {
+  const el = $("#edJob");
+  el.classList.toggle("hidden", !j);
+  if (j) el.innerHTML = `${ringSvg(editPct(j))}<span>${j.status === "queued" ? "Save waiting in the queue" : "Saving: " + esc((j.progress || "starting").replace(/^Step (\d) of 2: /, "step $1 of 2, "))}</span>`;
+}
+function edJobWatch() {
+  clearTimeout(timers.edjob);
+  const jid = ed.job, root = ed.rootId;
+  if (!jid) { edJobShow(null); return; }
+  const tick = async () => {
+    if (ed.rootId !== root || ed.job !== jid) return;
+    let j;
+    try { j = (await api(`/api/jobs/${jid}`)).job; } catch { timers.edjob = setTimeout(tick, 4000); return; }
+    if (j.status === "queued" || j.status === "running") { edJobShow(j); timers.edjob = setTimeout(tick, 2000); return; }
+    edJobShow(null); ed.job = null;
+    if (j.status === "done") {
+      toast("Saved. The card shows the new version; the old file is in clips\\Removed clips.");
+      if (edDirty()) await edDraftPut();          // changes made during the render are kept
+      try { libClips = (await api("/api/clips")).clips; } catch {}
+      if (page === "editor" && ed.rootId === root) openEditor(root, true);
+    } else { toast(`The save did not finish: ${j.message || j.status}`, true); ed.savedSnap = ed.videoSnap; edRefresh(); }
+  };
+  tick();
+}
 function edKeys(ev) {
   if (page !== "editor" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return false;
   const v = edV(), k = ev.key, f = (ev.shiftKey ? 10 : 1) / ed.fps;
   if (k === " ") { ev.preventDefault(); $("#edPlay").click(); return true; }
   if (k === "i" || k === "I") { edSet("in", v.currentTime, "Set the start (I)"); return true; }
   if (k === "o" || k === "O") { edSet("out", v.currentTime, "Set the end (O)"); return true; }
+  if (k === "-" || k === "_") { ev.preventDefault(); edZoomTo(ed.zoom / 1.5); return true; }
+  if (k === "=" || k === "+") { ev.preventDefault(); edZoomTo(ed.zoom * 1.5); return true; }
+  if (k === "0") { ev.preventDefault(); edZoomTo(1); return true; }
   if (k === "ArrowLeft" || k === "ArrowRight") {
     ev.preventDefault(); const dir = k === "ArrowLeft" ? -1 : 1;
     if (ed.sel === "in" || ed.sel === "out") { edSet(ed.sel, (ed.sel === "in" ? ed.inT : ed.outT) + dir * f, ed.sel === "in" ? "Nudged the start" : "Nudged the end"); v.currentTime = Math.min(ed.dur, Math.max(0, ed.sel === "in" ? ed.inT : ed.outT)); }
-    else { v.pause(); v.currentTime = Math.min(ed.dur, Math.max(0, v.currentTime + dir * f)); edPlayhead(); }
+    else { v.pause(); v.currentTime = Math.min(ed.dur, Math.max(0, v.currentTime + dir * f)); edPlayhead(); edOverlay(); }
     return true;
   }
   return false;
 }
 document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s" && page === "editor") { ev.preventDefault(); edSave(); return; }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && page === "editor" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
     ev.preventDefault(); ev.shiftKey ? edRedo() : edUndo(); return;
   }
@@ -621,7 +785,7 @@ function makeResizer(el, cssVar, key, axis, min, max) {            // resizable 
     const box = $("#editor").getBoundingClientRect();
     const move = (ev) => {
       const v = axis === "y" ? box.bottom - ev.clientY : box.right - ev.clientX;
-      const px = Math.min(max, Math.max(min, v)); $("#editor").style.setProperty(cssVar, `${px}px`); edLayout();
+      const px = Math.min(max, Math.max(min, v)); $("#editor").style.setProperty(cssVar, `${px}px`); edLayout(); edOvBox();
       try { localStorage.setItem(key, String(px)); } catch {}
     };
     const up = () => { el.classList.remove("on"); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
@@ -631,31 +795,58 @@ function makeResizer(el, cssVar, key, axis, min, max) {            // resizable 
 }
 makeResizer($("#edResize"), "--tl-h", "cs_tl_h", "y", 150, 420);
 makeResizer($("#edVResize"), "--insp-w", "cs_insp_w", "x", 260, 520);
-window.addEventListener("resize", () => { if (page === "editor") edLayout(); });
 function edInspector(c, d) {
   const sw = scoreWords(c), ls = lineState(c);
+  const opts = (o) => Object.entries(o).map(([k, n]) => `<option value="${k}" title="${esc(n)}">${esc(String(n).split(":")[0])}</option>`).join("");
   $("#edInspector").innerHTML = `<h3 class="insp-h">Clip</h3>
-    <label>Title <input id="edTitle" maxlength="100" value="${esc(c.title || d.texts.title || "")}"></label>
+    <label>Title <input id="edTitle" maxlength="100" value="${esc(c.title || "")}"></label>
     <p class="cardline"><b>${esc(c.display || c.streamer || "")}</b>${c.game ? " · " + esc(c.game) : ""}</p>
     <div class="row tight"><span class="scorew ${sw.cls}">${esc(sw.text)}</span><span class="tag state-${ls.k}">${esc(ls.text)}</span></div>
+    <p class="muted small">Every change shows in the preview at once. Nothing is made until you press <b>Save</b> (Ctrl+S): one render with all changes, on the same card.</p>
     <h3 class="insp-h">Look</h3>
-    <label>Layout <select id="edLay"><option value="">Keep this layout</option>${Object.entries(PW_LAYOUTS).map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
-    <p class="muted small">Picking a layout makes a new version (the old one is kept).</p>
-    <h3 class="insp-h">Effects</h3><div id="edFx" class="fxlist"></div>
+    <label>Layout <select id="edLay"><option value="">Channel default</option>${opts(d.layouts)}</select></label>
+    <label>Hook (first ${Math.round(d.hook_seconds || 3)} s) <input id="edHook" maxlength="40" placeholder="Short hook text" autocomplete="off"></label>
+    <label class="check small"><input type="checkbox" id="edHookOff"> No hook</label>
+    <p id="edHookErr" class="err small hidden">Up to 40 English letters, numbers, spaces and ! ? . , ' - only.</p>
+    <label>Caption style <select id="edCap"><option value="">Channel default</option>${opts(d.cap_styles)}</select></label>
+    ${ed.words.length ? "" : '<p class="muted small">No captions text for this clip yet, so the caption preview is empty. Captions are made when you Save.</p>'}
+    <h3 class="insp-h">Effects</h3><div id="edFx" class="fxlist">${Object.entries(d.fx_names).map(([k, n]) => `<label class="check small fxrow"><input type="checkbox" data-cfx="${k}"> ${esc(n)}</label>`).join("")}</div>
     <h3 class="insp-h">Trim</h3>
-    <p class="muted small">Drag the gold handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10).</p>
+    <p class="muted small">Drag the gold handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10). Only the part between In and Out plays.</p>
     <div class="insp-acts">${ls.k === "new" ? '<button id="edPost" class="btn" type="button">Post it</button><button id="edSkip" class="btn ghost" type="button">Skip</button>' : ""}
       <button id="edExport" class="btn" type="button">Export…</button></div>
     <h3 class="insp-h">History</h3><ol id="edHist" class="hist" aria-label="Undo history"></ol>`;
   let tsave;
-  $("#edTitle").oninput = () => { clearTimeout(tsave); tsave = setTimeout(async () => {
+  $("#edTitle").oninput = () => { clearTimeout(tsave); tsave = setTimeout(async () => {      // a title is text only: saved at once
     try { await api(`/api/clips/${ed.rootId}/meta`, { method: "PUT", body: { title: $("#edTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); markSaved("Saved"); }
     catch (err) { toast(err.message, true); } }, 900); };
-  $("#edLay").onchange = async () => { const lay = $("#edLay").value; if (!lay) return;
-    try { await api(`/api/clips/${ed.rootId}/layout`, { method: "POST", body: { layout: lay } }); toast("A new version in this layout is being made."); pollJobs(); } catch (err) { toast(err.message, true); } };
+  $("#edLay").onchange = () => edChange("Changed the layout", () => (ed.st.layout = $("#edLay").value));
+  $("#edCap").onchange = () => edChange("Changed the caption style", () => (ed.st.cap_style = $("#edCap").value));
+  $("#edHookOff").onchange = () => { const off = $("#edHookOff").checked;
+    edChange(off ? "Removed the hook" : "Hook back on", () => { ed.st.hook_off = off || !ed.st.hook.trim(); });
+    if (!off && !ed.st.hook.trim()) $("#edHook").focus();
+    edV().pause(); edV().currentTime = Math.max(0, ed.inT) + 0.3; edOverlay(); };
+  let hookBefore = null;                            // typing = one undo step, preview at every key
+  $("#edHook").onfocus = () => (hookBefore = edSnap());
+  $("#edHook").oninput = () => {
+    const val = $("#edHook").value;
+    if (!hookBefore) hookBefore = edSnap();
+    ed.st.hook = val.trim(); ed.st.hook_off = !val.trim();
+    $("#edHookErr").classList.toggle("hidden", !val.trim() || /^[A-Za-z0-9 !?.,'’\-]{1,40}$/.test(val.trim()));
+    const v = edV(); if (v.paused && v.currentTime > Math.max(0, ed.inT) + (ed.data.hook_seconds || 3)) v.currentTime = Math.max(0, ed.inT) + 0.3;
+    edRefresh(true); clearTimeout(timers.edhook);
+    timers.edhook = setTimeout(() => { if (hookBefore && !edSame(hookBefore, edSnap())) { ed.undo.push(hookBefore); ed.redo = []; edRecord("Changed the hook"); edRefresh(); } hookBefore = edSnap(); }, 800);
+  };
+  $$("#edFx [data-cfx]").forEach((x) => (x.onchange = () =>
+    edChange(`${x.checked ? "Turned on" : "Turned off"}: ${d.fx_names[x.dataset.cfx]}`, () => (ed.st.fx[x.dataset.cfx] = x.checked))));
   if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
-  fxInspector(ed.rootId);
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
+}
+function edSyncInspector() {                        // inspector shows the current state (after undo / discard too)
+  if (!$("#edLay")) return;
+  $("#edLay").value = ed.st.layout; $("#edCap").value = ed.st.cap_style; $("#edHookOff").checked = ed.st.hook_off;
+  if (document.activeElement !== $("#edHook")) $("#edHook").value = ed.st.hook;
+  $$("#edFx [data-cfx]").forEach((x) => (x.checked = !!ed.st.fx[x.dataset.cfx]));
 }
 
 // ---------- export panel ----------
@@ -827,20 +1018,6 @@ $("#fxSave").onclick = async () => {
   try { await api("/api/viralfx", { method: "PUT", body: b }); $("#fxMsg").className = "msg small"; $("#fxMsg").textContent = "Saved. New captions use these effects."; markSaved(); }
   catch (err) { $("#fxMsg").className = "err small"; $("#fxMsg").textContent = err.message; }
 };
-async function fxInspector(rootId) {
-  const box = document.querySelector("#edFx"); if (!box) return;
-  let g, c;
-  try { [g, c] = await Promise.all([api("/api/viralfx"), api(`/api/clips/${rootId}/fx`)]); } catch { return; }
-  const own = c.fx || {};
-  box.innerHTML = Object.entries(g.names).map(([k, n]) => `<label class="check small fxrow"><input type="checkbox" data-cfx="${k}" ${(k in own ? own[k] : g.settings[k]) ? "checked" : ""}> ${esc(n)}</label>`).join("")
-    + (c.used && c.used.length ? `<p class="muted small">Used in the current version: ${esc(c.used.join(", "))}</p>` : "")
-    + '<p class="muted small">Changes apply the next time captions are made for this clip (Captions button or a re-render).</p>';
-  box.querySelectorAll("[data-cfx]").forEach((x) => (x.onchange = async () => {
-    const b = {}; box.querySelectorAll("[data-cfx]").forEach((y) => (b[y.dataset.cfx] = y.checked));
-    try { await api(`/api/clips/${rootId}/fx`, { method: "PUT", body: b }); markSaved(); } catch (err) { toast(err.message, true); }
-  }));
-}
-
 // ---------- phone: tab bar, More sheet, swipe on Review, phone access, notifications ----------
 $$(".ti").forEach((s) => (s.innerHTML = svgI(s.dataset.i)));
 $$("#tabbar button").forEach((b) => (b.onclick = () => {
@@ -1514,6 +1691,7 @@ $("#oldPause").onclick = async () => {
 };
 
 // ---------- queue polling ----------
+let lastEditKey = "";
 async function pollJobs() {
   clearTimeout(timers.jobs);
   if (!CSRF) return;
@@ -1531,6 +1709,8 @@ async function pollJobs() {
     $("#qcancel").classList.toggle("hidden", !run);
     $("#qcancel").onclick = run ? () => cancelJob(run.id) : null;
     const now = d.jobs.find((x) => x.id === watchJob);
+    const eKey = d.jobs.filter((x) => x.kind === "edit_save" && ["queued", "running"].includes(x.status)).map((x) => `${x.id}:${x.status}:${editPct(x)}`).join(",");
+    if (eKey !== lastEditKey) { const had = lastEditKey; lastEditKey = eKey; if ((had || eKey) && page === "library") loadLibrary(); }   // editor Save ring on the card
     if (page === "vod") renderVodJob();
     if (before && now && before.status !== now.status && now.status === "done") {
       if (now.result.session_id) { currentSession = now.result.session_id; if (page === "vod") loadVodPage(); }
@@ -1666,7 +1846,7 @@ document.addEventListener("click", async (ev) => {
 });
 $("#libChannel").onchange = renderLibrary;
 $("#refreshLib").onclick = loadLibrary;
-const VARIANT = { captions: "CAPTIONS", hook: "HOOK VERSION", remake: "CHANNEL LOOK", recut: "RE-CUT", layout: "NEW LAYOUT" };
+const VARIANT = { captions: "CAPTIONS", hook: "HOOK VERSION", remake: "CHANNEL LOOK", recut: "RE-CUT", layout: "NEW LAYOUT", edit: "EDITED" };
 // ---------- post pack ----------
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); toast("Copied."); }
@@ -1850,7 +2030,8 @@ document.addEventListener("change", async (ev) => {
 function otherVersions(c) {
   const o = c.other_versions || [];
   if (!o.length) return "";
-  const label = (v) => v.variant === "upload" ? `upload copy (under 9 MB) of #${v.of}`
+  const label = (v) => v.previous ? `previous version (${v.variant === "captions" ? "with captions" : "no captions"}, in Removed clips)`
+    : v.variant === "upload" ? `upload copy (under 9 MB) of #${v.of}`
     : v.variant === "captions" ? "captioned copy" : v.variant === "remake" && v.look === "viral" ? "viral style"
     : v.variant ? (VARIANT[v.variant] || v.variant).toLowerCase() : "original (raw)";
   return `<details class="small others"><summary>Other versions (${o.length}, kept on disk)</summary><ul class="small">${o.map((v) =>
@@ -1876,7 +2057,7 @@ function clipCard(c) {
   const ls = lineState(c);
   const status = `<span class="tag state-${ls.k}">${esc(ls.text)}</span>`;
   return `<div class="card clip" data-id="${c.id}">
-    <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}</div>
+    <div class="ph thumbbox" data-id="${showId}" data-orig="${c.id}" data-cap="${c.cap ? c.cap.id : ""}">${thumb}${c.edit_job ? `<div class="editring" title="Your editor changes are being saved (one render). This card then shows the new version.">${ringSvg(editPct(c.edit_job))}<span>${c.edit_job.status === "running" ? "Saving edits" : "Save waiting"}</span></div>` : ""}</div>
     <h3 class="cardtitle">${esc(c.title || c.name)}</h3>
     <p class="cardline"><b>${esc(c.display || c.streamer)}</b>${c.game ? " · " + esc(c.game) : ""}${c.duration != null ? ` · ${Math.round(c.duration)} s` : ""}</p>
     <div class="row tight capline">${(c.cap && c.cap.voice_effect) || c.voice_effect ? '<span class="tag state-skipped" title="A voice effect was used on one line">VOICE FX</span>' : ""}<span class="scorew ${sw.cls}" title="How likely this moment is to do well (score ${sw.n ?? "not measured"} of 100)">${esc(sw.text)}</span>${status}${capBadge}</div>

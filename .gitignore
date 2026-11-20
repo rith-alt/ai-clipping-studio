@@ -35,3 +35,6 @@ __pycache__/
 studio_data/
 clips/
 backup_*/
+
+# npm packages (installed locally, never published)
+node_modules/

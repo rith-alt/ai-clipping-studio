@@ -29,7 +29,8 @@ def settings():
 def best_file(c):
     """The copy to post: the captioned copy of the newest version if there is one, else the newest version."""
     root = store.family_root(c) or c
-    fam = [x for x in store.family(root) if Path(x["path"]).exists()]
+    import editsave
+    fam = [x for x in store.family(root) if Path(x["path"]).exists() and not editsave.is_removed(x)]
     caps = [x for x in fam if x["variant"] == "captions"]
     if caps:
         return max(caps, key=lambda x: x["id"])
@@ -39,7 +40,9 @@ def best_file(c):
 def clean_source(c):
     """A copy WITHOUT burned captions (thumbnails must not be covered by caption text)."""
     root = store.family_root(c) or c
-    fam = [x for x in store.family(root) if Path(x["path"]).exists() and x["variant"] != "captions"]
+    import editsave
+    fam = [x for x in store.family(root) if Path(x["path"]).exists() and x["variant"] != "captions"
+           and not editsave.is_removed(x)]
     return max(fam, key=lambda x: x["id"]) if fam else root
 
 

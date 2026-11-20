@@ -476,8 +476,9 @@ def remake_job(worker, jid, p):
         raise jobs.Fail("That clip is gone.")
     root = store.family_root(c) or c
     pick = None
+    edit = p.get("variant") == "edit"                       # editor Save (editsave.py): trim + look in ONE render
     if p.get("layout"):                                     # "Change layout" in the Library: a NEW copy, old kept
-        p = {**p, "look": "viral", "variant": "layout"}
+        p = {**p, "look": "viral", "variant": "edit" if edit else "layout"}
         if p["layout"] == "auto":
             import postworthy
             pw = postworthy.score_clip(root["id"]) or {}
@@ -490,9 +491,9 @@ def remake_job(worker, jid, p):
             pick = {"layout": p["layout"], "why": "chosen by you in the Library (Change layout)", "by": "you"}
     viral_look = p.get("look") == "viral"
     st = style(root.get("channel"), look=p.get("look"))
-    if st and not viral_look and not st.get("channel") and p.get("variant") != "hook":
+    if st and not viral_look and not st.get("channel") and p.get("variant") not in ("hook", "edit"):
         st = None                                           # "Remake in channel look" still needs a channel
-    if not st and p.get("variant") == "hook":
+    if not st and p.get("variant") in ("hook", "edit"):
         st = {"channel": None, "name": "Unsorted", "hook_mode": "chat", "hook_fontfile": None, "hook_color": None,
               "layout": None}                               # hook version of an Unsorted clip: default look
     if not st:
@@ -525,13 +526,19 @@ def remake_job(worker, jid, p):
         hook = ""
     if p.get("hook"):
         st = {**st, "hook_forced": True}                    # your chosen/typed hook is shown even on a no-hook channel
+    if p.get("hook_off"):                                   # editor: you removed the hook
+        hook, st = "", {**st, "hook_mode": "none", "hook_forced": False}
     variant = p.get("variant") or "remake"
     out = Path(root["path"]).with_name(Path(root["path"]).stem + (
-        f"_{pick['layout']}.mp4" if variant == "layout" else
+        "_edit.mp4" if variant == "edit" else f"_{pick['layout']}.mp4" if variant == "layout" else
         "_viral.mp4" if viral_look and variant == "remake" else "_styled.mp4" if variant == "remake" else "_hook.mp4"))
+    if edit:
+        import captions
+        out = captions.free_name(out)                       # every Save is a new file; the old one is moved away later
+    trim = (float(p["start"]), float(p["end"])) if p.get("start") is not None and p.get("end") is not None else None
     hsrc = p.get("hook_source") or "best grounded option"
     pwb = (info.get("post_worthy") or {}).get("best_line")      # measured WITH loudness when the clip was scored
-    if pwb and not p.get("hook") and st.get("hook_mode") != "none" and (viral_look or variant == "layout"):
+    if pwb and not p.get("hook") and not edit and st.get("hook_mode") != "none" and (viral_look or variant == "layout"):
         hook = pwb["text"]
         hsrc = f"best line of the transcript, said at {pwb['at']:.0f} s: \"{pwb['sentence']}\" ({pwb['why']})"
         opts = [{"text": hook, "why": hsrc, "support": hsrc}] + [o for o in opts if o.get("text") != hook][:2]
@@ -544,7 +551,31 @@ def remake_job(worker, jid, p):
                   "hook_source": hsrc}
     if pick:
         extra_info.update(layout_pick=pick, comment_prompt=cprompt)
-    if root.get("kind") == "live":
+    if root.get("kind") == "live" and trim:                # editor Save with your own start/end
+        pl = live.plan_clip(root["streamer"], trim[0], trim[1])
+        if not pl or pl["dur"] < 3:
+            raise jobs.Fail("The recording does not cover that start/end any more.")
+        piece = out.with_name(f"piece_live_{jid}.{'mp4' if pl['segs'][0]['format'] == 'fmp4' else 'ts'}")
+        worker.step(jid, "Step 1 of 2: copying your chosen part out of the recording...")
+        peak = max(0.0, min(trim[1] - trim[0], root["moment"] + 5 - trim[0] - 6))
+        try:
+            live.copy_segments(pl["segs"], piece)
+            lay = live.encode(worker, jid, piece, pl["pre"], pl["dur"], hook, out, root["streamer"], st,
+                              peak_pos=peak, pick=pick, extra={"comment_prompt": cprompt})
+            out = Path(lay.pop("_out"))
+        finally:
+            piece.unlink(missing_ok=True)
+        info2 = {k: v for k, v in info.items() if k not in ("captions", "captioned_from", "title", "description",
+                                                           "hashtags", "original_file_name", "file_name")}
+        info2.update(layout=lay, review="needs_review", **extra_info, clip_seconds=pl["dur"],
+                     source={"segments": [{k: x[k] for k in ("path", "start", "end", "prefix", "format")}
+                                          for x in pl["segs"]], "pre": pl["pre"], "dur": pl["dur"]})
+        ev = store.event(root["event_id"]) or {"id": root["event_id"], "streamer": root["streamer"], "t": root["moment"]}
+        nc, _ = live.register_live_clip(jid, ev, out, info2, trim[0], trim[0] + pl["dur"], variant=variant,
+                                        parent_id=root["id"])
+        if nc:
+            worker.clip_made(nc["id"])
+    elif root.get("kind") == "live":
         src = info.get("source") or {}
         segs = src.get("segments") or []
         for x in segs:
@@ -581,13 +612,22 @@ def remake_job(worker, jid, p):
             raise jobs.Fail("The search result this VOD clip came from is gone, so it cannot be re-made.")
         s = {"before": max(0, root["moment"] - root["start"]), "after": max(1, root["end"] - root["moment"]),
              "hook": hook, "top": 1, "gap": 90, "fixed": True}      # same start/end as the original
-        worker._cut_piece(jid, ses, root["moment"], s, out, f"piece_remake_{jid}.mp4",
+        t_at = root["moment"]
+        if trim:                                            # editor Save with your own start/end (as in a re-cut)
+            a, b = trim
+            s = {**s, "before": max(0.0, t_at - a), "after": max(1.0, b - t_at)}
+            if a > t_at:
+                s = {**s, "before": 0.0, "after": b - a}
+                t_at = a
+            extra_info["smart_length"] = {"mode": "edited by you", "start": a, "end": b, "length": round(b - a, 2),
+                                          "reason": f"You chose start/end in the editor: {b - a:.1f} s."}
+        worker._cut_piece(jid, ses, t_at, s, out, f"piece_remake_{jid}.mp4",
                           extra={**extra_info, "event": info.get("event"), "hook_fixed": True},
                           how=f"Re-made in the {st['name']} look", style=st,
                           fields={"variant": variant, "parent_id": root["id"], "game": root.get("game")})
     made = [x for x in store.clip_children(root["id"], variant) if x["job_id"] == jid]
     name = Path(made[0]["path"]).name if made else out.name
-    if (viral_look or variant == "layout") and made:        # the Viral / layout version always gets its captions
+    if (viral_look or variant == "layout") and made and not edit:   # Viral / layout version: captions follow
         import captions
         captions.queue(worker, made[0], why="viral re-render")
     return "done", f"Made {name} in the {st['name']} look. Captions in its style follow automatically.", {"clips": [name]}

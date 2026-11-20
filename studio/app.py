@@ -117,6 +117,8 @@ import viral  # noqa: E402
 worker.extra["upload_copy"] = viral.upload_copy_job
 worker.extra["channel_sort"] = channels.sort_all_job
 worker.extra["recut"] = smartlen.recut_job
+import editsave  # noqa: E402
+worker.extra["edit_save"] = editsave.save_job
 worker.extra["postpack"] = postpack.postpack_job
 worker.extra["layout_detect"] = layoutprof.detect_job
 worker.extra["layout_check"] = layoutprof.check_job
@@ -533,6 +535,10 @@ def clip_or_404(cid):
 def get_clips():
     out = []
     pending = {j["params"].get("clip_id"): j["status"] for j in store.open_jobs("caption")}
+    edit_jobs = {}                                       # editor Save in progress: a ring on the card
+    for j in sorted(store.open_jobs("edit_save"), key=lambda j: j["status"] != "running"):
+        edit_jobs.setdefault(j["params"].get("clip_id"), {"id": j["id"], "status": j["status"],
+                                                          "progress": j.get("progress") or ""})
     allc = store.clips()
     have_cap = {c["parent_id"] for c in allc if c.get("variant") == "captions" and Path(c["path"]).exists()}
     chmap = {x["id"]: x for x in channels.all_channels()}
@@ -595,7 +601,7 @@ def get_clips():
     for x in out:
         fams.setdefault(fam_root(x["id"]), []).append(x)
     for rid, members in fams.items():
-        alive = [m for m in members if m["exists"]]
+        alive = [m for m in members if m["exists"] and not editsave.is_removed(m)]   # replaced by an editor Save
         caps = [m for m in alive if m.get("variant") == "captions"]
         best = max(caps, key=lambda m: m["id"]) if caps else (max(alive, key=lambda m: m["id"]) if alive else by_id[rid])
         rep = by_id[best["parent_id"]] if best.get("variant") == "captions" and best.get("parent_id") in by_id else best
@@ -607,6 +613,7 @@ def get_clips():
             if m is not rep and m is not best:
                 m["merged_into"] = rep["id"]
                 others.append({"id": m["id"], "name": m["name"], "variant": m.get("variant") or "",
+                               "previous": editsave.is_removed(m),
                                "look": m.get("look"), "exists": m["exists"], "size": m.get("size"),
                                "duration": m.get("duration")})
             uc = m.get("upload_copy") or {}
@@ -616,6 +623,9 @@ def get_clips():
         if best is not rep:
             best["merged_into"] = rep["id"]
         rep["other_versions"] = others
+        ej = edit_jobs.get(rid)
+        if ej:
+            rep["edit_job"] = ej
         rep["family_ids"] = [m["id"] for m in members]
         rep["approved_post"] = 1 if any(m.get("approved_post") for m in members) else 0
     # "Posted to ..." from Approved to post\posted_log.csv (your file): shown on every card of the same moment
@@ -762,6 +772,36 @@ def reveal_export():
         raise store.Bad("That export was not found.")
     subprocess.Popen(["explorer", "/select,", str(f)], creationflags=jobs.NO_WINDOW)
     return ok()
+
+
+@app.get("/api/clips/<int:cid>/edits")
+def get_edits(cid):
+    """Editor: the saved state of the shown version, the unsaved edit list, words for the live caption preview."""
+    c, _ = clip_or_404(cid)
+    return ok(**editsave.payload(c))
+
+
+@app.put("/api/clips/<int:cid>/edits")
+def put_edits(cid):
+    """Editor: keep the unsaved changes (edit list) in the info file. Nothing is rendered."""
+    c, _ = clip_or_404(cid)
+    d = body()
+    return ok(edit_list=editsave.put_draft(c, d.get("draft"), d.get("changes")))
+
+
+@app.post("/api/clips/<int:cid>/edits/save")
+def save_edits(cid):
+    """Editor Save: ONE render with all changes. A Save while one is waiting replaces that waiting job."""
+    c, _ = clip_or_404(cid)
+    jid, replaced = editsave.save(worker, c, body().get("state"))
+    return ok(job_id=jid, replaced=replaced)
+
+
+@app.post("/api/clips/<int:cid>/edits/discard")
+def discard_edits(cid):
+    c, _ = clip_or_404(cid)
+    editsave.discard(c)
+    return ok(**editsave.payload(c))
 
 
 @app.post("/api/clips/<int:cid>/recut")

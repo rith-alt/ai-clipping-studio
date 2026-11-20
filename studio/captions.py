@@ -267,6 +267,9 @@ def caption_job(worker, jid, p):
             cfg["caption_y"] = int(lay_now["caption_y"])
             if lay_now.get("caption_scale") and cfg.get("caption_size"):
                 cfg["caption_size"] = round(cfg["caption_size"] * float(lay_now["caption_scale"]))
+        import captions_v2
+        if info.get("caption_style") in captions_v2.EFFECTS:   # chosen for this clip in the editor
+            cfg["caption_engine"], cfg["caption_effect"] = "v2", info["caption_style"]
         need = cfg["caption_min_free_mb"] * 1e6
         groups = group_words(words, cfg["caption_words"])
         engine = cfg.get("caption_engine", "v2")

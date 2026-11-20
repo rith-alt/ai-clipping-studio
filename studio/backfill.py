@@ -41,7 +41,7 @@ class Backfill:
                 last.setdefault(j["params"].get("clip_id"), j)
         out = []
         for c in sorted(allc, key=lambda x: -x["created"]):
-            if c.get("variant") == "captions" or c["id"] in have or not Path(c["path"]).exists():
+            if c.get("variant") == "captions" or c["id"] in have or not Path(c["path"]).exists()                     or "removed clips" in str(c["path"]).lower():      # replaced by an editor Save
                 continue
             out.append((c, last.get(c["id"])))
         return out
