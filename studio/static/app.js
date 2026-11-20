@@ -1178,6 +1178,7 @@ function shwRender() {
   $("#shwPaste").classList.toggle("hidden", !P[shwPlat].https);
   const red = (SH.redirect || {})[shwPlat] || "";
   $("#shwRedirect").innerHTML = P[shwPlat].needs_app && red ? (P[shwPlat].https ? `HTTPS redirect address to register: <code>${esc(red)}</code>` : `Redirect address (if asked): <code>${esc(red)}</code>`) : "";
+  $("#shwCheck").classList.toggle("hidden", shwPlat !== "instagram"); $("#shwCheckOut").classList.add("hidden"); $("#shwCheckOut").innerHTML = "";
   $("#shwGo").textContent = P[shwPlat].needs_app ? "Connect (opens your browser)" : "Add test account"; $("#shwMsg").textContent = "";
 }
 $("#shAdd").onclick = () => { shwRender(); $("#shWizard").classList.remove("hidden"); };
@@ -1193,6 +1194,15 @@ $("#shwGo").onclick = async () => {
     window.open(r.url, "_blank", "noopener");
     $("#shwMsg").className = "small"; $("#shwMsg").textContent = "Sign in in the browser window that opened. Then come back and close this window.";
   } catch (err) { $("#shwMsg").className = "err small"; $("#shwMsg").textContent = err.message; }
+};
+
+function shwFieldsJson() { const o = {}; $$("#shwFields .shwf").forEach((i) => { if (i.value.trim()) o[i.dataset.k] = i.value.trim(); }); return JSON.stringify(o); }
+$("#shwCheck").onclick = async () => {
+  const out = $("#shwCheckOut"); out.classList.remove("hidden"); out.innerHTML = "<li>Checking the key with Meta...</li>"; $("#shwMsg").textContent = "";
+  try {
+    const r = await api("/api/social/instagram/check", { method: "POST", body: { app: shwFieldsJson() } });
+    out.innerHTML = r.summary.map((l) => `<li class="${l.startsWith("RESULT") ? (r.usable ? "ok" : "err") : "muted"}">${esc(l)}</li>`).join("");
+  } catch (err) { out.innerHTML = `<li class="err">${esc(err.message)}</li>`; }
 };
 
 $("#shwPasteGo").onclick = async () => {

@@ -9,6 +9,7 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -325,7 +326,9 @@ class InstagramConnector(Connector):
              "Your Instagram must have the Instagram Tester role (App roles > Roles) and accept it in Instagram: "
              "Settings > Website permissions > Apps and websites > Tester invites.",
              "EASIEST (your own account): in '2. Generate access tokens' press Generate token next to your Instagram, "
-             "copy the long key, paste it in the 'Access token' box below and press Connect. Done: skip the rest.",
+             "copy the long key into the 'Access token' box below. Also put your Instagram account ID (the long number shown "
+             "next to your account on that page, starts with 1784) in its box. Press 'Check my key', then Connect. "
+             "Done: skip the rest.",
              "Sign-in instead (for other accounts): left menu Facebook Login for Business > Configurations > Create "
              "configuration. Login variation: General. Token: System-user access token, expires: Never. Assets: "
              "Instagram account. Permissions: instagram_basic, instagram_content_publish. Create, then copy the "
@@ -337,7 +340,7 @@ class InstagramConnector(Connector):
              "secret in the App ID / App secret boxes and leave Configuration ID empty.",
              "Your own account works without App Review. Up to 100 posts a day (Instagram's limit)."]
     fields = [("access_token", "Access token (from '2. Generate access tokens')"),
-              ("ig_user_id", "Instagram account ID (optional, found by itself)"),
+              ("ig_user_id", "Instagram account ID (the number starting with 1784)"),
               ("app_id", "App ID (only for sign-in)"), ("app_secret", "App secret (only for sign-in)"),
               ("config_id", "Configuration ID (only for sign-in)")]
     optional = {"ig_user_id", "config_id"}
@@ -367,52 +370,150 @@ class InstagramConnector(Connector):
         q["access_token"] = at
         return http("GET", f"{self.F}/{IG_VER}/{path}?" + urllib.parse.urlencode(q))
 
-    def _fb_account(self, at, ig_id=""):
-        """Find the Instagram professional account this key can post to: (ig user id, username)."""
-        if ig_id:
-            st, _, j = self._fb(ig_id, at, fields="id,username")
-            if st == 200 and isinstance(j, dict) and j.get("id"):
-                return str(j["id"]), j.get("username", "")
-        st, _, j = self._fb("me/accounts", at, fields="name,instagram_business_account{id,username}", limit="100")
-        if st == 200 and isinstance(j, dict):
-            for p in j.get("data") or []:
-                ib = p.get("instagram_business_account") or {}
-                if ib.get("id"):
-                    return str(ib["id"]), ib.get("username", "")
-        st2, _, j2 = self._fb("me", at, fields="id,username")    # some keys belong to the Instagram account itself
-        if st2 == 200 and isinstance(j2, dict) and j2.get("id") and j2.get("username"):
-            return str(j2["id"]), j2["username"]
-        why = _err(j) or _err(j2) or st
-        raise Fail("Meta accepted no Instagram account for this key"
-                   + (f" ({why})" if why and why != 200 else "") + ". Check that the Instagram is a professional "
-                   "account with the Instagram Tester role, then generate the token again. If it still fails, paste "
-                   "the Instagram account ID too.")
-
-    def _fb_expiry(self, at, app):
-        """When the key runs out (0 = never; None = unknown). Asks Meta's debug_token."""
+    def _debug(self, at, app):
+        """Meta's own description of the key (kind, valid, expiry, permissions). Information only: a key that is not
+        allowed to inspect itself (system-user keys) can be called 'not valid' here and still work."""
         owner = f"{app['app_id']}|{app['app_secret']}" if app.get("app_id") and app.get("app_secret") else at
         st, _, j = http("GET", f"{self.F}/{IG_VER}/debug_token?" + urllib.parse.urlencode(
             {"input_token": at, "access_token": owner}))
         d = (j or {}).get("data") if isinstance(j, dict) else None
         if st != 200 or not isinstance(d, dict):
-            return None
-        if d.get("is_valid") is False:
-            raise Fail("Meta says this key is not valid (expired or cancelled). Generate a new one.")
-        return int(d.get("expires_at") or 0)
+            return {"asked": False, "error": _meta_err(j, at)}
+        return {"asked": True, "type": str(d.get("type") or ""), "is_valid": d.get("is_valid"),
+                "expires_at": int(d.get("expires_at") or 0), "app_id": str(d.get("app_id") or ""),
+                "scopes": list(d.get("scopes") or []), "error": _meta_err(d, at) if d.get("error") else None}
 
-    def _fb_finish(self, at, app):
+    def probe(self, token, ig_id="", app=None):
+        """Try a pasted key on graph.facebook.com AND graph.instagram.com. The key itself is never returned."""
         app = app or {}
-        exp = self._fb_expiry(at, app)
+        raw = str(token or "")
+        at = clean_token(raw)
+        ig_id = re.sub(r"\D", "", str(ig_id or ""))
+        probes = []
+        out = {"probes": probes, "cleaned": len(raw) - len(at), "length": len(at), "usable": None,
+                           "user_id": "", "username": "", "kind": "", "expires_at": None}
+        if not at:
+            out["summary"] = ["The Access token box is empty."]
+            return out
+
+        def run(label, host, path, **q):
+            q["access_token"] = at
+            st, _, j = http("GET", f"{host}/{IG_VER}/{path}?" + urllib.parse.urlencode(q))
+            good = st == 200 and isinstance(j, dict) and "error" not in j
+            probes.append({"label": label, "ok": good, "status": st, "error": None if good else _meta_err(j, at)})
+            return good, (j if isinstance(j, dict) else {})
+
+        ok_me, me = run("graph.facebook.com /me", self.F, "me", fields="id,name")
+        ok_acc, acc = run("graph.facebook.com /me/accounts", self.F, "me/accounts",
+                          fields="name,instagram_business_account{id,username}", limit="100")
+        found = ""
+        for p in (acc.get("data") or []) if ok_acc else []:
+            ib = p.get("instagram_business_account") or {}
+            if ib.get("id"):
+                found = str(ib["id"]); break
+        fb_ig = None
+        for cand in [c for c in (ig_id, found) if c][:2]:
+            good, j = run(f"graph.facebook.com /<Instagram account {cand}>", self.F, cand, fields="id,username")
+            if good and j.get("id"):
+                fb_ig = (str(j["id"]), j.get("username", "")); break
+        ok_ig, igme = run("graph.instagram.com /me", self.G, "me", fields="user_id,username,account_type")
+        dbg = self._debug(at, app)
+        out["debug"] = dbg
+        t = (dbg.get("type") or "").upper()
+        if fb_ig:
+            out.update(usable="fb", user_id=fb_ig[0], username=fb_ig[1])
+        elif ok_ig and (igme.get("user_id") or igme.get("id")):
+            out.update(usable="ig", user_id=str(igme.get("user_id") or igme.get("id")), username=igme.get("username", ""))
+            if str(igme.get("account_type", "")).upper() not in ("", "BUSINESS", "MEDIA_CREATOR"):
+                out["usable"] = None
+                out["personal"] = True
+        kind = {"USER": "Facebook user key", "SYSTEM_USER": "system-user key", "PAGE": "Facebook Page key",
+                "APP": "app key"}.get(t, "")
+        if not kind:
+            kind = "Instagram key" if ok_ig else ("Facebook key" if ok_me else "unknown (Meta did not say)")
+        out["kind"] = kind
+        if dbg.get("asked") and dbg.get("is_valid") is not False:
+            out["expires_at"] = dbg["expires_at"]
+        out["summary"] = self._explain(out, ig_id, found, ok_me, me)
+        return out
+
+    def _explain(self, out, ig_id, found, ok_me, me):
+        L = []
+        if out["cleaned"]:
+            L.append(f"Cleaned the paste: removed {out['cleaned']} extra characters (spaces, line breaks or quotes).")
+        L.append(f"Key length: {out['length']} characters. Kind Meta reports: {out['kind']}.")
+        for p in out["probes"]:
+            if p["ok"]:
+                L.append(f"{p['label']}: accepted.")
+            else:
+                e = p["error"] or {}
+                L.append(f"{p['label']}: refused (code {e.get('code', '?')}"
+                         + (f", subcode {e['subcode']}" if e.get("subcode") else "") + f"): {e.get('message') or p['status']}")
+        d = out.get("debug") or {}
+        if d.get("asked"):
+            exp = d.get("expires_at")
+            L.append("Meta's key check: valid " + ("yes" if d.get("is_valid") else "no")
+                     + (", expires never" if exp == 0 else f", expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(exp))}")
+                     + (f", app {d['app_id']}" if d.get("app_id") else "")
+                     + (f", permissions: {', '.join(d['scopes'])}" if d.get("scopes") else "")
+                     + (f" (Meta says: code {d['error'].get('code', '?')}: {d['error'].get('message', '')})" if d.get("error") else "")
+                     + ". (Only information: a key may be unable to inspect itself and still work.)")
+        if out["usable"] == "fb":
+            L.append(f"RESULT: works on graph.facebook.com (Unified login) for "
+                     f"{'@' + out['username'] if out['username'] else 'Instagram account ' + out['user_id']}. Press Connect.")
+        elif out["usable"] == "ig":
+            L.append(f"RESULT: works on graph.instagram.com (Instagram key) for "
+                     f"{'@' + out['username'] if out['username'] else 'account ' + out['user_id']}. Press Connect.")
+        elif out.get("personal"):
+            L.append("RESULT: the key works, but the Instagram account is a personal account. Switch it to "
+                     "Business or Creator in the Instagram app.")
+        else:
+            codes = {(p["error"] or {}).get("code") for p in out["probes"] if not p["ok"]}
+            if ok_me and not ig_id and not found:
+                L.append("RESULT: graph.facebook.com knows this key"
+                         + (f" ({me.get('name')})" if me.get("name") else "") + " but no Instagram account was found by "
+                         "itself. Paste your Instagram account ID in its box and check again.")
+            elif 190 in codes:
+                L.append("RESULT: Meta refuses this key everywhere (code 190 = expired, cancelled or cut off). Copy it "
+                         "again with the copy button on Meta's page, or press Generate token again.")
+            elif codes & {10, 200, 3}:
+                L.append("RESULT: the key is missing a permission. Add instagram_basic and instagram_content_publish "
+                         "(and pages_show_list if offered), generate a new token, check again.")
+            elif 100 in codes:
+                L.append("RESULT: Meta could not reach that Instagram account with this key. Check the Instagram account "
+                         "ID, and that the account is in the configuration's assets / has the Instagram Tester role.")
+            else:
+                L.append("RESULT: no host accepted this key. See the Meta messages above.")
+        return L
+
+    def _connect(self, at, app, need_fb=False):
+        app = app or {}
+        at = clean_token(at)
+        d = self._debug(at, app)
+        exp = d.get("expires_at") if d.get("asked") and d.get("is_valid") else None
         if exp and exp - now() < 3 * 86400 and app.get("app_id") and app.get("app_secret"):
             st, _, j = http("GET", f"{self.F}/{IG_VER}/oauth/access_token?" + urllib.parse.urlencode(
                 {"grant_type": "fb_exchange_token", "client_id": app["app_id"], "client_secret": app["app_secret"],
                  "fb_exchange_token": at}))                      # short key -> 60-day key
             if st == 200 and (j or {}).get("access_token"):
                 at = j["access_token"]
-                exp = now() + int(j["expires_in"]) if j.get("expires_in") else self._fb_expiry(at, app)
-        uid, uname = self._fb_account(at, str(app.get("ig_user_id") or "").strip())
-        tok = {"api": "fb", "access_token": at, "user_id": uid, "got_at": now(), "expires_at": exp}
-        return tok, (f"@{uname}" if uname else "Instagram account"), uid
+                exp = now() + int(j["expires_in"]) if j.get("expires_in") else None
+        r = self.probe(at, app.get("ig_user_id", ""), app)
+        if r["usable"] == "fb" or (r["usable"] == "ig" and not need_fb):
+            if exp is None and r["expires_at"] is not None:
+                exp = r["expires_at"]
+            if r["usable"] == "ig" and not exp:
+                exp = now() + 59 * 86400
+            tok = {"api": r["usable"], "access_token": at, "user_id": r["user_id"], "got_at": now(), "expires_at": exp}
+            return tok, (f"@{r['username']}" if r["username"] else "Instagram account"), r["user_id"]
+        raise Fail("The key did not work. " + " ".join(r["summary"][-1:]) + " (Press 'Check my key' for details.)")
+
+    def _fb_account(self, at, ig_id=""):
+        """Still reaches the Instagram account? (ig user id, username)."""
+        r = self.probe(at, ig_id)
+        if r["usable"] == "fb":
+            return r["user_id"], r["username"]
+        raise Fail("Meta no longer accepts this key for the Instagram account. " + r["summary"][-1])
 
     # ---------------------------------------------------------------- older apps: Instagram login (graph.instagram.com)
     def _me(self, at):
@@ -439,7 +540,7 @@ class InstagramConnector(Connector):
                 {"client_id": app["app_id"], "client_secret": app["app_secret"], "redirect_uri": redirect, "code": code}))
             if st != 200 or not isinstance(j, dict) or "access_token" not in j:
                 raise Fail(f"Meta did not give a sign-in key ({_err(j) or st}).")
-            return self._fb_finish(j["access_token"], app)
+            return self._connect(j["access_token"], app, need_fb=True)
         st, _, j = http("POST", "https://api.instagram.com/oauth/access_token", {"client_id": app["app_id"],
                         "client_secret": app["app_secret"], "grant_type": "authorization_code", "redirect_uri": redirect,
                         "code": code})
@@ -456,10 +557,7 @@ class InstagramConnector(Connector):
 
     def from_token(self, token, app=None):
         """A pasted key from the App Dashboard ('Generate access tokens'). EAA... = Unified login, IG... = older setup."""
-        token = token.strip()
-        if self.kind(token) == "ig":
-            return self._finish({"access_token": token, "got_at": now(), "expires_at": now() + 59 * 86400})
-        return self._fb_finish(token, app)
+        return self._connect(token, app)
 
     def access(self, acc):
         tok = secret_of(acc, "token") or {}
@@ -519,6 +617,30 @@ class InstagramConnector(Connector):
         if st != 200 or "id" not in j:
             raise Fail(f"Instagram did not publish the Reel ({_err(j) or st}). It will be tried again.")
         return {"remote_id": j["id"], "url": ""}
+
+
+def clean_token(s):
+    """A pasted key without spaces, line breaks, quotes or a 'Bearer ' / 'access_token=' in front."""
+    s = re.sub(r"\s+", "", str(s or ""))
+    q = "\"'`\u201c\u201d\u2018\u2019<>"
+    s = s.strip(q)
+    for pre in ("authorization:", "bearer", "oauth", "access_token=", "token:", "token="):
+        if s.lower().startswith(pre):
+            s = s[len(pre):].strip(q)
+    return s
+
+
+def _meta_err(j, secret=""):
+    """Meta's error code / subcode / message, with the key blanked out if Meta ever repeats it."""
+    e = j.get("error") if isinstance(j, dict) else None
+    if not isinstance(e, dict):
+        e = {"message": str(e or _err(j) or "")}
+    msg = str(e.get("message") or "")
+    if secret and len(secret) > 8:
+        msg = msg.replace(secret, "[key]")
+    msg = re.sub(r"(EAA|IGA)[A-Za-z0-9_-]{20,}", "[key]", msg)[:300]
+    return {"code": e.get("code"), "subcode": e.get("error_subcode") or e.get("subcode"), "type": e.get("type", ""),
+            "message": msg}
 
 
 def _err(j):

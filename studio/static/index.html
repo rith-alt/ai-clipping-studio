@@ -935,7 +935,8 @@
     <div id="shwKey"><label>Developer key (JSON) <textarea id="shwApp" rows="4" placeholder="Paste the key text here, or choose the downloaded file"></textarea></label>
       <input id="shwFile" type="file" accept=".json,application/json"></div>
     <p id="shwMsg" class="small"></p>
-    <div class="row end"><button id="shwGo" class="btn primary" type="button">Connect</button></div>
+    <ul id="shwCheckOut" class="small hidden"></ul>
+    <div class="row end"><button id="shwCheck" class="btn hidden" type="button">Check my key</button><button id="shwGo" class="btn primary" type="button">Connect</button></div>
     <div id="shwPaste" class="hidden"><label>Paste the address (only if the sign-in page said so)
       <input id="shwPasteUrl" type="text" autocomplete="off" placeholder="http://127.0.0.1:.../api/social/oauth/callback?code=...&amp;state=..."></label>
       <div class="row end"><button id="shwPasteGo" class="btn" type="button">Finish sign-in</button></div></div>

@@ -1497,6 +1497,20 @@ def social_connect():
     return ok(**social.start_connect(str(d.get("platform") or ""), str(d.get("app") or ""), PORT))
 
 
+@app.post("/api/social/instagram/check")
+def social_instagram_check():
+    """'Check my key' in the Instagram wizard: tries the pasted key on both Meta hosts. Never returns or logs the key."""
+    d = body()
+    try:
+        f = json.loads(str(d.get("app") or "{}"))
+    except ValueError:
+        f = {}
+    f = f if isinstance(f, dict) else {}
+    app_ = {k: str(f.get(k) or "").strip() for k in ("app_id", "app_secret") if f.get(k)}
+    r = social.CONNECTORS["instagram"].probe(f.get("access_token", ""), f.get("ig_user_id", ""), app_)
+    return ok(usable=r["usable"], summary=r["summary"], kind=r["kind"])
+
+
 @app.post("/api/social/oauth/paste")
 def social_oauth_paste():
     """The address copied from the HTTPS sign-in page, when the browser did not jump back to the studio by itself."""
