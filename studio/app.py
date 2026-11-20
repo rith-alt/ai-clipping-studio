@@ -192,7 +192,7 @@ def check_same_origin():
 
 
 CHANGE_PREFIXES = ("/api/clips", "/api/review", "/api/social", "/api/channels", "/api/jobs", "/api/favs", "/api/posting")
-CHANGE_SKIP = ("/edits/preview", "/api/social/instagram/check", "/api/social/oauth", "/api/social/connect")
+CHANGE_SKIP = ("/edits/preview", "/edits/texts", "/api/social/instagram/check", "/api/social/oauth", "/api/social/connect")
 
 
 @app.after_request
@@ -838,6 +838,26 @@ def preview_edits(cid):
     import editpreview
     c, _ = clip_or_404(cid)
     return ok(**editpreview.preview(c, body().get("state")))
+
+
+@app.post("/api/clips/<int:cid>/edits/texts")
+def preview_texts(cid):
+    """Editor: one small picture per text layer, drawn by the same code the Save uses."""
+    import textlayers
+    clip_or_404(cid)
+    return ok(texts=textlayers.preview(body().get("texts")))
+
+
+@app.get("/edtext/<key>.png")
+def text_png(key):
+    import textlayers
+    from flask import Response
+    if not key.isalnum() or len(key) > 32:
+        abort(404)
+    png = textlayers.png(key)
+    if png is None:
+        abort(404)
+    return Response(png, mimetype="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.get("/edpreview/<key>/<part>.png")

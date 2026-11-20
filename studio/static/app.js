@@ -455,25 +455,28 @@ function wireGalleryCard(card) {
 // are shown with CSS. Nothing renders or queues while you edit: the changes are an edit list (kept in the clip's
 // info file). Save (Ctrl+S) renders ONCE; the new file replaces the shown version on the same card.
 const ed = { id: null, rootId: null, base: 0, dur: 0, fps: 30, inT: 0, outT: 0, zoom: 1, sel: "play", undo: [], redo: [], hist: [],
-  st: { layout: "", hook: "", hook_off: true, cap_style: "", fx: {} }, savedSnap: null, videoSnap: null, words: [], pv: null, pvImgs: {}, job: null, data: null };
+  st: { layout: "", hook: "", hook_off: true, cap_style: "", fx: {}, texts: [] }, textSel: null, txImg: {}, txSig: "", savedSnap: null, videoSnap: null, words: [], pv: null, pvImgs: {}, job: null, data: null };
 const FX_KEY_WORDS = new Set("no way what wow insane crazy unreal huge never always best worst first last dead win won lost lose omg bro yo stop wait run go money broke million crash fail help why how".split(" "));
 const FX_HEARD = { fx_music: "Music bed", fx_sfx: "Sound effects", fx_voice: "Voice effect" };
 const tc = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.round((t % 1) * 30) % 30;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`; };
 const edV = () => $("#edVideo");
-const edSnap = () => ({ inT: ed.inT, outT: ed.outT, layout: ed.st.layout, hook: ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx } });
-function edApply(s) { ed.inT = s.inT; ed.outT = s.outT; ed.st = { layout: s.layout, hook: s.hook, hook_off: s.hook_off, cap_style: s.cap_style, fx: { ...s.fx } }; }
+const edSnap = () => ({ inT: ed.inT, outT: ed.outT, layout: ed.st.layout, hook: ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx }, texts: txCopy(ed.st.texts) });
+function edApply(s) { ed.inT = s.inT; ed.outT = s.outT; ed.st = { layout: s.layout, hook: s.hook, hook_off: s.hook_off, cap_style: s.cap_style, fx: { ...s.fx }, texts: txCopy(s.texts) };
+  if (ed.textSel && !ed.st.texts.some((t) => t.id === ed.textSel)) ed.textSel = null; }
 const edSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const edDirty = () => !!ed.savedSnap && !edSame(edSnap(), ed.savedSnap);
 const edState = () => ({ start: +(ed.base + ed.inT).toFixed(2), end: +(ed.base + ed.outT).toFixed(2), layout: ed.st.layout,
-  hook: ed.st.hook_off ? "" : ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx } });
+  hook: ed.st.hook_off ? "" : ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx },
+  texts: ed.st.texts.map((t) => ({ ...t, a: +(ed.base + t.a).toFixed(2), b: +(ed.base + t.b).toFixed(2) })) });
 const fxWord = (w) => String(w || "").toLowerCase().replace(/[^a-z']/g, "");
 function edFromServer(s, fxBase) {                 // server state (source times) -> editor snapshot (clip times)
   const fx = {}; Object.keys(ed.data.fx_names).forEach((k) => (fx[k] = k in (s.fx || {}) ? !!s.fx[k] : !!(fxBase || {})[k]));
   const fr = (t) => Math.round(t * ed.fps) / ed.fps;
   const outT = Math.abs(s.end - ed.base - ed.dur) < 0.25 ? ed.dur : fr(s.end - ed.base);
   return { inT: Math.abs(s.start - ed.base) < 0.02 ? 0 : fr(s.start - ed.base), outT, layout: s.layout || "", hook: s.hook || "",
-    hook_off: !!s.hook_off || !s.hook, cap_style: s.cap_style || "", fx };
+    hook_off: !!s.hook_off || !s.hook, cap_style: s.cap_style || "", fx,
+    texts: (s.texts || []).map((t) => ({ ...t, a: +(t.a - ed.base).toFixed(2), b: +(t.b - ed.base).toFixed(2) })) };
 }
 async function openEditor(id, reopen) {
   const c = libClips.find((x) => x.id === id || (x.family_ids || []).includes(id)) || {};
@@ -483,7 +486,7 @@ async function openEditor(id, reopen) {
   let d, r;
   try { [d, r] = await Promise.all([api(`/api/clips/${id}/edits`), api(`/api/clips/${id}/recut`)]); }
   catch (err) { toast(`Could not open this clip: ${err.message}`, true); go("library"); return; }
-  Object.assign(ed, { id, rootId: d.root_id, best: d.shown_id, base: d.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom, sel: "play",
+  Object.assign(ed, { id, rootId: d.root_id, best: d.shown_id, base: d.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom, sel: "play", textSel: null, txImg: {}, txSig: "",
     lo: 0, hi: 0, srcMin: r.min, srcMax: r.max, maxLen: r.max_len, words: d.words || [], data: d, savedSnap: null, videoSnap: null, job: d.job ? d.job.id : null });
   $("#pageTitle").textContent = `Editor · ${c.title || c.name || "clip"}`;
   const v = edV();
@@ -541,7 +544,7 @@ function edLayout() {
   for (let t = Math.ceil(ed.lo / step) * step; t <= ed.hi + 0.01; t += step) marks += `<span data-x="${t2x(t)}">${t < 0 ? "-" : ""}${tc(Math.abs(t)).slice(0, 5)}</span>`;
   $("#tlRuler").innerHTML = marks;
   $$("#tlRuler span").forEach((s) => (s.style.left = `${s.dataset.x}px`));
-  edWave(); edPlayhead();
+  edWave(); edPlayhead(); edTimelineTexts();
 }
 function edWave() {
   const cv = $("#tlWave"); if (!ed.peaks || !ed.dur) return;
@@ -592,7 +595,7 @@ function edRefresh(first) {                         // after any change: unsaved
   $("#edDirty").classList.toggle("hidden", !dirty);
   $("#edSave").disabled = !dirty; $("#edDiscard").disabled = !dirty;
   $("#edSave").textContent = ed.job && dirty ? "Save again" : "Save";
-  edSyncInspector(); edPreviewFetch(); edOverlay();
+  edSyncInspector(); edPreviewFetch(); edOverlay(); edTextsFetch(); edTextPanel(); edTimelineTexts();
   if (first) return;
   clearTimeout(timers.eddraft); timers.eddraft = setTimeout(edDraftPut, 600);
 }
@@ -618,7 +621,7 @@ function dragHandle(el, which) {
 }
 dragHandle($("#hIn"), "in"); dragHandle($("#hOut"), "out");
 $("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag on the timeline moves the playhead
-  if (e.target.closest(".tl-h")) return;
+  if (e.target.closest(".tl-h, .tlt")) return;
   const box = rectZ($("#tlInner")); ed.sel = "play";
   const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(cx(ev) - box.left)))); edPlayhead(); edOverlay(); };
   seek(e); const el = $("#tlInner"); el.setPointerCapture(e.pointerId);
@@ -715,10 +718,12 @@ function edOverlay() {
   const curKey = inside && ed.words.some((w) => t >= w.a && t < w.b && FX_KEY_WORDS.has(fxWord(w.w)));
   v.classList.toggle("fx-punch", !!fx.fx_punch && curKey);
   v.classList.toggle("fx-shake", !!fx.fx_shake && curKey);
+  edTextsShow();
   // what the preview cannot show: small notes UNDER the preview (never on the picture)
   const notes = [];
   if (p && p.burned) notes.push("This clip only has a copy with captions burned in, so the caption preview is off");
   if (p && p.approx) notes.push("Captions in this look are shown close to, not exactly like, the final video");
+  if (ed.data.texts_in_clean && st.texts.length) notes.push("Your text is already burned into this copy (no captions copy), so it is not drawn again here");
   if (st.layout !== vs.layout) notes.push(`Layout: ${st.layout ? ed.data.layouts[st.layout] : "channel default"} (shown after Save)`);
   if (!inside) notes.push("Playhead outside your In-Out: this part is not in the clip");
   else if (ed.inT < 0 && t <= 0.05) notes.push("Extra seconds before the clip: added from the recording when you Save");
@@ -776,6 +781,8 @@ function edJobWatch() {
 function edKeys(ev) {
   if (page !== "editor" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return false;
   const v = edV(), k = ev.key, f = (ev.shiftKey ? 10 : 1) / ed.fps;
+  if (ed.textSel && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); txDelete(); return true; }
+  if (ed.textSel && k === "Escape") { ed.textSel = null; edTextPanel(); edTextsShow(); edTimelineTexts(); return true; }
   if (k === " ") { ev.preventDefault(); $("#edPlay").click(); return true; }
   if (k === "i" || k === "I") { edSet("in", v.currentTime, "Set the start (I)"); return true; }
   if (k === "o" || k === "O") { edSet("out", v.currentTime, "Set the end (O)"); return true; }
@@ -829,6 +836,22 @@ function edInspector(c, d) {
     <p id="edHookErr" class="err small hidden">Up to 40 English letters, numbers, spaces and ! ? . , ' - only.</p>
     <label>Caption style <select id="edCap"><option value="">Channel default</option>${opts(d.cap_styles)}</select></label>
     ${ed.words.length ? "" : '<p class="muted small">No captions text for this clip yet, so the caption preview is empty. Captions are made when you Save.</p>'}
+    <h3 class="insp-h">Text</h3>
+    <div class="row tight"><button id="edTxtAdd" class="btn small" type="button">+ Add text</button><span class="muted small">Drag it on the video; corners = size.</span></div>
+    <ul id="edTxtList" class="txtlist"></ul>
+    <div id="edTxtEd" class="txted hidden">
+      <label>Text <textarea id="edTxtText" rows="2" maxlength="200" spellcheck="false"></textarea></label>
+      <div class="row tight"><label class="grow">Font <select id="edTxtFont">${(d.fonts || []).map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("")}</select></label>
+        <label>Colour <input id="edTxtColor" type="color"></label></div>
+      <label>Size <b id="edTxtSizeV"></b> <input id="edTxtSize" type="range" min="20" max="420" step="2"></label>
+      <div class="row tight"><label class="grow">Outline <b id="edTxtOlV"></b> <input id="edTxtOl" type="range" min="0" max="24"></label>
+        <label>Colour <input id="edTxtOlColor" type="color"></label></div>
+      <div class="row tight"><label class="check small"><input id="edTxtBox" type="checkbox"> Background box</label>
+        <input id="edTxtBoxColor" type="color" aria-label="Box colour"><label class="grow small">Box strength <input id="edTxtBoxOp" type="range" min="0" max="100"></label></div>
+      <div class="row tight"><label>Shows from (s) <input id="edTxtA" type="number" step="0.1" data-wem="6"></label><label>to (s) <input id="edTxtB" type="number" step="0.1" data-wem="6"></label></div>
+      <div class="row tight"><button id="edTxtHereA" class="btn small ghost" type="button">Start at playhead</button><button id="edTxtHereB" class="btn small ghost" type="button">End at playhead</button></div>
+      <div class="row tight"><button id="edTxtDup" class="btn small ghost" type="button">Copy</button><button id="edTxtDel" class="btn small ghost" type="button">Delete (Del)</button></div>
+    </div>
     <h3 class="insp-h">Effects</h3><div id="edFx" class="fxlist">${Object.entries(d.fx_names).map(([k, n]) => `<label class="check small fxrow"><input type="checkbox" data-cfx="${k}"> ${esc(n)}</label>`).join("")}</div>
     <h3 class="insp-h">Trim</h3>
     <p class="muted small">Drag the lime handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10). Only the part between In and Out plays.</p>
@@ -860,7 +883,173 @@ function edInspector(c, d) {
     edChange(`${x.checked ? "Turned on" : "Turned off"}: ${d.fx_names[x.dataset.cfx]}`, () => (ed.st.fx[x.dataset.cfx] = x.checked))));
   if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
+  edTextWire(); edTextPanel();
 }
+// ----- your own text layers (2026-11-20): drawn by the PC with the same code the Save uses (textlayers.py) -----
+// Times in the editor are clip times (0 = start of this file); the server keeps source times (like start/end).
+const txCopy = (l) => (l || []).map((t) => ({ ...t }));
+const txById = (id) => ed.st.texts.find((t) => t.id === id);
+const TX_STYLE = ["text", "font", "size", "color", "outline", "outline_color", "box", "box_color", "box_opacity"];
+function txNewId() { let i = ed.st.texts.length + 1; while (txById(`t${i}`)) i++; return `t${i}`; }
+function txAdd() {
+  const v = edV(), a = Math.min(Math.max(v.currentTime, Math.max(0, ed.inT)), Math.min(ed.outT, ed.dur) - 0.5);
+  const d = ed.data.text_default || {}, id = txNewId();
+  const n = ed.st.texts.length;
+  edChange("Added a text", () => ed.st.texts.push({ ...d, id, text: d.text || "Your text", x: 0.5, y: Math.min(0.85, 0.45 + n * 0.08),
+    a: Math.round(a * ed.fps) / ed.fps, b: Math.round(Math.min(Math.min(ed.outT, ed.dur), a + 3) * ed.fps) / ed.fps }));
+  ed.textSel = id; edTextPanel(); edTextsShow(); setTimeout(() => { $("#edTxtText")?.focus(); $("#edTxtText")?.select(); }, 50);
+}
+function txLive(label, fn) {                       // typing / sliders: shows at once, ONE undo step when you pause
+  if (!ed.txBefore) ed.txBefore = edSnap();
+  fn(); edTextsShow(); edTimelineTexts(); edRefresh(true);
+  clearTimeout(timers.edtx);
+  timers.edtx = setTimeout(() => {
+    const b = ed.txBefore; ed.txBefore = null;
+    if (b && !edSame(b, edSnap())) { ed.undo.push(b); ed.redo = []; edRecord(label); edRefresh(); }
+  }, 700);
+}
+function edTextsFetch() {                           // pictures only when the LOOK of a layer changed (moving is free)
+  const sig = JSON.stringify(ed.st.texts.map((t) => TX_STYLE.map((k) => t[k])));
+  if (sig === ed.txSig) return;
+  clearTimeout(timers.edtxf);
+  timers.edtxf = setTimeout(async () => {
+    if (!ed.rootId) return;
+    const sent = edState().texts;
+    let r; try { r = await api(`/api/clips/${ed.rootId}/edits/texts`, { method: "POST", body: { texts: sent } }); } catch { return; }
+    ed.txSig = sig; ed.txImg = {};
+    r.texts.forEach((x) => (ed.txImg[x.id] = x));
+    edTextsShow();
+  }, 120);
+}
+function edTextsShow() {
+  const box = $("#edTexts"); if (!box || !ed.dur) return;
+  const t = edV().currentTime, inside = t >= ed.inT - 0.01 && t <= ed.outT + 0.01, off = !!ed.data.texts_in_clean;
+  const ids = new Set(ed.st.texts.map((x) => x.id));
+  $$(".txl", box).forEach((el) => { if (!ids.has(el.dataset.id)) el.remove(); });
+  ed.st.texts.forEach((ly) => {
+    let el = box.querySelector(`.txl[data-id="${ly.id}"]`);
+    if (!el) {
+      el = document.createElement("div"); el.className = "txl"; el.dataset.id = ly.id;
+      el.innerHTML = '<img alt=""><i class="txh nw"></i><i class="txh ne"></i><i class="txh sw"></i><i class="txh se"></i>';
+      box.appendChild(el); txWire(el);
+    }
+    const im = (ed.txImg || {})[ly.id], sel = ed.textSel === ly.id, on = inside && t >= ly.a && t <= ly.b;
+    if (im && el.dataset.key !== im.key) { el.querySelector("img").src = `/edtext/${im.key}.png`; el.dataset.key = im.key; }
+    if (!el.classList.contains("drag")) {
+      el.style.left = `${ly.x * 100}%`; el.style.top = `${ly.y * 100}%`;
+      if (im) el.style.width = `${(im.w / 1080) * 100}%`;
+    }
+    el.classList.toggle("sel", sel); el.classList.toggle("outside", sel && !on);
+    el.classList.toggle("hidden", off || !im || !(on || sel));
+  });
+}
+function txWire(el) {
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const id = el.dataset.id, ly = txById(id); if (!ly) return;
+    if (ed.textSel !== id) { ed.textSel = id; edTextPanel(); edTextsShow(); edTimelineTexts(); }
+    const ov = rectZ($("#edOv")), handle = e.target.closest(".txh"), start = edSnap();
+    const x0 = cx(e), y0 = cy(e), lx = ly.x, ly0 = ly.y, size0 = ly.size, w0 = el.offsetWidth;
+    const ccx = ov.left + ly.x * ov.width, ccy = ov.top + ly.y * ov.height, d0 = Math.max(4, Math.hypot(x0 - ccx, y0 - ccy));
+    el.setPointerCapture(e.pointerId); el.classList.add("drag");
+    let k = 1;
+    const move = (ev) => {
+      if (handle) {                                   // corner: bigger / smaller around the centre
+        k = Math.min(420 / size0, Math.max(20 / size0, Math.hypot(cx(ev) - ccx, cy(ev) - ccy) / d0));
+        el.style.width = `${w0 * k}px`;
+      } else {
+        ly.x = Math.min(1, Math.max(0, lx + (cx(ev) - x0) / ov.width));
+        ly.y = Math.min(1, Math.max(0, ly0 + (cy(ev) - y0) / ov.height));
+        el.style.left = `${ly.x * 100}%`; el.style.top = `${ly.y * 100}%`;
+      }
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.classList.remove("drag");
+      if (handle) ly.size = Math.round(size0 * k);
+      ly.x = +ly.x.toFixed(4); ly.y = +ly.y.toFixed(4);
+      if (!edSame(start, edSnap())) { ed.undo.push(start); ed.redo = []; edRecord(handle ? "Resized a text" : "Moved a text"); edRefresh(); }
+      edTextsShow(); edTextPanel();
+    };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+}
+function edTimelineTexts() {                        // one small bar per text: when it shows (drag it, or its ends)
+  const box = $("#tlTexts"); if (!box || !ed.dur) return;
+  box.innerHTML = ed.st.texts.map((ly, i) => `<div class="tlt${ed.textSel === ly.id ? " sel" : ""}" data-id="${esc(ly.id)}" title="${esc(ly.text)}: drag to move, drag an end to change when it shows"><i class="e l"></i>${esc(ly.text.split("\n")[0])}<i class="e r"></i></div>`).join("");
+  $$(".tlt", box).forEach((el, i) => {
+    const ly = ed.st.texts[i];
+    el.style.left = `${t2x(ly.a)}px`; el.style.width = `${Math.max(8, t2x(ly.b) - t2x(ly.a))}px`; el.style.top = `${30 + i * 13}px`;
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      ed.textSel = ly.id; edTextPanel(); edTextsShow(); $$(".tlt", box).forEach((b) => b.classList.toggle("sel", b === el));
+      const edge = e.target.classList.contains("l") ? "a" : e.target.classList.contains("r") ? "b" : "both";
+      const start = edSnap(), x0 = cx(e), a0 = ly.a, b0 = ly.b, fr = (t) => Math.round(t * ed.fps) / ed.fps;
+      el.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const dt = (cx(ev) - x0) / pps();
+        if (edge === "a") ly.a = fr(Math.min(ly.b - 0.2, Math.max(ed.lo, a0 + dt)));
+        else if (edge === "b") ly.b = fr(Math.max(ly.a + 0.2, Math.min(ed.hi, b0 + dt)));
+        else { const d = Math.min(ed.hi - b0, Math.max(ed.lo - a0, dt)); ly.a = fr(a0 + d); ly.b = fr(b0 + d); }
+        el.style.left = `${t2x(ly.a)}px`; el.style.width = `${Math.max(8, t2x(ly.b) - t2x(ly.a))}px`;
+        edV().currentTime = Math.min(ed.dur, Math.max(0, edge === "b" ? ly.b : ly.a)); edTextsShow();
+      };
+      const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
+        if (!edSame(start, edSnap())) { ed.undo.push(start); ed.redo = []; edRecord("Changed when a text shows"); edRefresh(); }
+        edTextPanel(); };
+      el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+    });
+  });
+}
+function edTextPanel() {                            // the Text box in the side panel: list + the selected layer
+  const list = $("#edTxtList"); if (!list) return;
+  list.innerHTML = ed.st.texts.length ? ed.st.texts.map((ly) => `<li><button type="button" class="txitem${ed.textSel === ly.id ? " on" : ""}" data-id="${esc(ly.id)}">${esc(ly.text.split("\n")[0])}<span>${tc(ly.a).slice(0, 5)}-${tc(ly.b).slice(0, 5)}</span></button></li>`).join("")
+    : '<li class="muted small">No text yet. Press "+ Add text", then drag it on the video.</li>';
+  $$(".txitem", list).forEach((b) => (b.onclick = () => { ed.textSel = b.dataset.id; const ly = txById(b.dataset.id); if (ly) { edV().pause(); edV().currentTime = Math.max(0, ly.a + 0.05); } edTextPanel(); edTextsShow(); edTimelineTexts(); }));
+  const ly = txById(ed.textSel), box = $("#edTxtEd");
+  box.classList.toggle("hidden", !ly);
+  if (!ly) return;
+  const set = (id, v) => { const el = $(id); if (el && document.activeElement !== el) { if (el.type === "checkbox") el.checked = !!v; else el.value = v; } };
+  set("#edTxtText", ly.text); set("#edTxtFont", ly.font); set("#edTxtSize", ly.size); set("#edTxtColor", ly.color.toLowerCase());
+  set("#edTxtOl", ly.outline); set("#edTxtOlColor", ly.outline_color.toLowerCase()); set("#edTxtBox", ly.box);
+  set("#edTxtBoxColor", ly.box_color.toLowerCase()); set("#edTxtBoxOp", Math.round(ly.box_opacity * 100));
+  set("#edTxtA", ly.a.toFixed(2)); set("#edTxtB", ly.b.toFixed(2));
+  $("#edTxtSizeV").textContent = ly.size; $("#edTxtOlV").textContent = ly.outline;
+}
+function edTextWire() {
+  $("#edTxtAdd").onclick = txAdd;
+  const bind = (id, key, label, conv) => $(id).addEventListener("input", () => { const ly = txById(ed.textSel); if (!ly) return;
+    const el = $(id); txLive(label, () => (ly[key] = conv ? conv(el.type === "checkbox" ? el.checked : el.value) : el.value)); edTextPanel(); edTextsFetch(); });
+  bind("#edTxtText", "text", "Changed a text", (v) => v.slice(0, 200));
+  bind("#edTxtFont", "font", "Changed the font");
+  bind("#edTxtSize", "size", "Changed the text size", Number);
+  bind("#edTxtColor", "color", "Changed the text colour", (v) => v.toUpperCase());
+  bind("#edTxtOl", "outline", "Changed the outline", Number);
+  bind("#edTxtOlColor", "outline_color", "Changed the outline colour", (v) => v.toUpperCase());
+  bind("#edTxtBox", "box", "Background box", Boolean);
+  bind("#edTxtBoxColor", "box_color", "Changed the box colour", (v) => v.toUpperCase());
+  bind("#edTxtBoxOp", "box_opacity", "Changed the box strength", (v) => Number(v) / 100);
+  const time = (id, key) => $(id).addEventListener("change", () => { const ly = txById(ed.textSel); if (!ly) return;
+    const v = Math.round(Number($(id).value) * ed.fps) / ed.fps; if (!isFinite(v)) return;
+    edChange("Changed when a text shows", () => { ly[key] = v; if (ly.b < ly.a + 0.2) { if (key === "a") ly.b = ly.a + 0.2; else ly.a = Math.max(ed.lo, ly.b - 0.2); } });
+    edTextPanel(); edTextsShow(); });
+  time("#edTxtA", "a"); time("#edTxtB", "b");
+  $("#edTxtHereA").onclick = () => { const ly = txById(ed.textSel); if (!ly) return; const t = Math.round(edV().currentTime * ed.fps) / ed.fps;
+    edChange("Text starts here", () => { ly.a = Math.min(t, ly.b - 0.2); }); edTextPanel(); edTextsShow(); };
+  $("#edTxtHereB").onclick = () => { const ly = txById(ed.textSel); if (!ly) return; const t = Math.round(edV().currentTime * ed.fps) / ed.fps;
+    edChange("Text ends here", () => { ly.b = Math.max(t, ly.a + 0.2); }); edTextPanel(); edTextsShow(); };
+  $("#edTxtDup").onclick = () => { const ly = txById(ed.textSel); if (!ly) return; const id = txNewId();
+    edChange("Copied a text", () => ed.st.texts.push({ ...ly, id, y: Math.min(0.95, ly.y + 0.06) })); ed.textSel = id; edTextPanel(); edTextsShow(); };
+  $("#edTxtDel").onclick = txDelete;
+}
+document.querySelector(".ed-preview").addEventListener("pointerdown", (e) => {      // click beside a text = deselect it
+  if (!e.target.closest(".txl") && ed.textSel) { ed.textSel = null; edTextPanel(); edTextsShow(); edTimelineTexts(); }
+});
+function txDelete() {
+  const id = ed.textSel; if (!txById(id)) return;
+  edChange("Deleted a text", () => (ed.st.texts = ed.st.texts.filter((t) => t.id !== id)));
+  ed.textSel = null; edTextPanel(); edTextsShow();
+}
+
 function edSyncInspector() {                        // inspector shows the current state (after undo / discard too)
   if (!$("#edLay")) return;
   $("#edLay").value = ed.st.layout; $("#edCap").value = ed.st.cap_style; $("#edHookOff").checked = ed.st.hook_off;

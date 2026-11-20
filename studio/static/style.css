@@ -1207,3 +1207,27 @@ input[data-wem="5"] { width: 5em; } input[data-wem="6"] { width: 6em; } input[da
   color: #fff; font: 600 13px/1 var(--font-mono, monospace); cursor: pointer; opacity: 0; pointer-events: none;
   transition: opacity 260ms ease, transform 260ms ease; }
 #zoomBadge.on { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+
+/* ---- Editor: your own text layers (2026-11-20) ---- */
+.ed-texts { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.txl { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; cursor: move; touch-action: none; }
+.txl img { display: block; width: 100%; height: auto; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.txl.sel { outline: 1.5px dashed rgb(var(--accent-rgb) / .95); outline-offset: 2px; }
+.txl.outside { opacity: .4; }
+.txh { position: absolute; width: 12px; height: 12px; background: var(--gold); border: 1px solid #000; border-radius: 3px; display: none; }
+.txl.sel .txh { display: block; }
+.txh.nw { left: -7px; top: -7px; cursor: nwse-resize; } .txh.ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.txh.sw { left: -7px; bottom: -7px; cursor: nesw-resize; } .txh.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.tl-texts { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.tlt { position: absolute; height: 12px; border-radius: 4px; background: rgb(var(--accent-rgb) / .7); color: var(--on-accent);
+  font-size: 9px; font-weight: 700; line-height: 12px; padding: 0 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  cursor: grab; pointer-events: auto; box-sizing: border-box; touch-action: none; }
+.tlt.sel { background: var(--gold); box-shadow: 0 0 0 1.5px #fff; }
+.tlt .e { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.tlt .e.l { left: 0; } .tlt .e.r { right: 0; }
+.txtlist { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
+.txitem { width: 100%; display: flex; justify-content: space-between; gap: 8px; text-align: left; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--input); color: var(--text); cursor: pointer; font: inherit; font-size: 12.5px; }
+.txitem span { color: var(--muted); font-variant-numeric: tabular-nums; } .txitem.on { border-color: var(--gold); }
+.txted { display: grid; gap: 6px; padding: 8px 0; } .txted textarea { width: 100%; resize: vertical; }
+.txted input[type=color] { width: 38px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }

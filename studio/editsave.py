@@ -76,8 +76,10 @@ def saved_state(root):
     cap = ib.get("caption_style") or ic.get("caption_style") or \
         ((ib.get("captions") or {}).get("settings") or {}).get("caption_effect") or ""
     fx = viralfx.settings(_info(root).get("fx"))
+    import textlayers
     return {"start": round(float(clean["start"]), 2), "end": round(float(clean["end"]), 2), "layout": layout,
-            "hook": hook, "hook_off": not hook, "cap_style": cap, "fx": {k: bool(fx[k]) for k in FX_KEYS}}
+            "hook": hook, "hook_off": not hook, "cap_style": cap, "fx": {k: bool(fx[k]) for k in FX_KEYS},
+            "texts": textlayers.clean(ib.get("text_layers") or [])}
 
 
 def open_job(root_id):
@@ -107,7 +109,19 @@ def payload(c):
             "caption_y": lay.get("caption_y") or (lay.get("caption_area") or {}).get("y"),
             "hook_y": lay.get("top_px") if "facecam" in str((lay.get("hook_on_screen") or {}).get("placement", "")).lower()
             and lay.get("top_px") else None, "layouts": postworthy.LAYOUTS, "cap_styles": captions_v2.EFFECTS,
-            "fx_names": {k: viralfx.NAMES[k] for k in FX_KEYS}}
+            "fx_names": {k: viralfx.NAMES[k] for k in FX_KEYS}, "fonts": _fonts(), "text_default": _text_default(),
+            # text burned into the copy the preview plays (only when captions could not be made): no live text then
+            "texts_in_clean": best is clean and bool(_info(clean).get("text_layers"))}
+
+
+def _fonts():
+    import textlayers
+    return textlayers.fonts()
+
+
+def _text_default():
+    import textlayers
+    return textlayers.DEFAULT
 
 
 def clean_state(c, d, check_range=True):
@@ -130,8 +144,9 @@ def clean_state(c, d, check_range=True):
     if cap and cap not in captions_v2.EFFECTS:
         raise store.Bad("Unknown caption style.")
     fx = {k: bool(v) for k, v in (d.get("fx") or {}).items() if k in FX_KEYS}
+    import textlayers
     return {"start": a, "end": b, "layout": layout, "hook": hook, "hook_off": hook_off or not hook,
-            "cap_style": cap, "fx": fx}
+            "cap_style": cap, "fx": fx, "texts": textlayers.clean(d.get("texts"))}
 
 
 def put_draft(c, draft, changes):
@@ -266,6 +281,15 @@ def save_job(worker, jid, p):
     nv = store.clip(nv["id"]) or nv
     cap = captions.captioned_copy(nv["id"])
     new_ids = [nv["id"]] + ([cap["id"]] if cap else [])
+    if s.get("texts"):                                      # your own text layers: on top of everything, last step
+        import textlayers
+        target = store.clip(new_ids[-1]) or nv
+        worker.step(jid, "Last step: adding your text layers...")
+        textlayers.burn(worker, jid, target["path"], s["texts"], s["start"], target.get("width") or 1080,
+                        target.get("height") or 1920)
+        ti = _info(target)
+        ti["text_layers"] = s["texts"]
+        publish.write_info(target["path"], ti)
     # the card stays the same: title, posting-line status
     keep = {k: prev_clean.get(k) for k in ("title", "title_src", "description", "hashtags")
             if prev_clean.get(k) is not None}
