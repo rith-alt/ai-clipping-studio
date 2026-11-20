@@ -5,6 +5,10 @@ let CSRF = null, page = "home", currentSession = null, watchJob = null, lastJobs
 const timers = {};
 
 // ---------- helpers ----------
+// App zoom (zoom.js): mouse positions and getBoundingClientRect() are in zoomed pixels, CSS sizes in unzoomed ones.
+const zf = () => (window.appZoom ? window.appZoom.get() : 1);
+function rectZ(el) { const r = el.getBoundingClientRect(), z = zf(); return { left: r.left / z, top: r.top / z, right: r.right / z, bottom: r.bottom / z, width: r.width / z, height: r.height / z }; }
+const cx = (ev) => ev.clientX / zf(), cy = (ev) => ev.clientY / zf();
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const hms = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 const gb = (b) => (b == null ? "N/A" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB");
@@ -604,8 +608,8 @@ async function edDraftPut() {                       // the edit list goes in the
 function dragHandle(el, which) {
   el.addEventListener("pointerdown", (e) => {
     e.preventDefault(); el.setPointerCapture(e.pointerId); ed.sel = which; el.focus();
-    const start = edSnap(), box = $("#tlInner").getBoundingClientRect();
-    const move = (ev) => { edSetRaw(which, snapT(x2t(ev.clientX - box.left))); edLayout(); edV().currentTime = Math.min(ed.dur, Math.max(0, which === "in" ? ed.inT : ed.outT)); };
+    const start = edSnap(), box = rectZ($("#tlInner"));
+    const move = (ev) => { edSetRaw(which, snapT(x2t(cx(ev) - box.left))); edLayout(); edV().currentTime = Math.min(ed.dur, Math.max(0, which === "in" ? ed.inT : ed.outT)); };
     const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
       if (!edSame(start, edSnap())) { ed.undo.push(start); ed.redo = []; edRecord(which === "in" ? "Moved the start" : "Moved the end"); edRefresh(); } };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
@@ -615,14 +619,14 @@ function dragHandle(el, which) {
 dragHandle($("#hIn"), "in"); dragHandle($("#hOut"), "out");
 $("#tlInner").addEventListener("pointerdown", (e) => {          // click / drag on the timeline moves the playhead
   if (e.target.closest(".tl-h")) return;
-  const box = $("#tlInner").getBoundingClientRect(); ed.sel = "play";
-  const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(ev.clientX - box.left)))); edPlayhead(); edOverlay(); };
+  const box = rectZ($("#tlInner")); ed.sel = "play";
+  const seek = (ev) => { edV().currentTime = Math.min(ed.dur, Math.max(0, snapT(x2t(cx(ev) - box.left)))); edPlayhead(); edOverlay(); };
   seek(e); const el = $("#tlInner"); el.setPointerCapture(e.pointerId);
   const up = () => { el.removeEventListener("pointermove", seek); el.removeEventListener("pointerup", up); };
   el.addEventListener("pointermove", seek); el.addEventListener("pointerup", up);
 });
 $("#tlInner").addEventListener("pointermove", (e) => {            // hover preview: timecode + filmstrip frame
-  const box = $("#tlInner").getBoundingClientRect(), x = e.clientX - box.left, t = x2t(x), hv = $("#tlHover");
+  const box = rectZ($("#tlInner")), x = cx(e) - box.left, t = x2t(x), hv = $("#tlHover");
   hv.style.left = `${x}px`; hv.querySelector(".tc").textContent = tc(t); hv.classList.add("on");
   const th = hv.querySelector(".thumb"), k = Math.min(23, Math.max(0, Math.floor(t / ed.dur * 24)));
   th.classList.toggle("outside", t < 0 || t > ed.dur);
@@ -637,9 +641,9 @@ function edZoomTo(z) {                             // zoom, keeping the playhead
 $("#tlScroll").addEventListener("wheel", (e) => {                 // Ctrl + wheel = zoom around the mouse
   if (!e.ctrlKey) return;
   e.preventDefault();
-  const sc = $("#tlScroll"), box = sc.getBoundingClientRect(), t = x2t(e.clientX - box.left + sc.scrollLeft);
+  const sc = $("#tlScroll"), box = rectZ(sc), t = x2t(cx(e) - box.left + sc.scrollLeft);
   ed.zoom = Math.min(12, Math.max(1, ed.zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); $("#edZoom").value = ed.zoom; edLayout();
-  sc.scrollLeft = t2x(t) - (e.clientX - box.left);
+  sc.scrollLeft = t2x(t) - (cx(e) - box.left);
 }, { passive: false });
 $("#edZoom").oninput = () => { ed.zoom = Number($("#edZoom").value); edLayout(); };
 $("#edZoomIn").onclick = () => edZoomTo(ed.zoom * 1.5);
@@ -657,7 +661,7 @@ $("#edBack").onclick = () => {
 };
 // ----- live preview overlay: hook + captions drawn by the render's own code (pictures), effects (CSS) -----
 function edOvBox() {                                // the overlay sits exactly on the video picture
-  const v = edV(), box = $("#edOv"), pv = v.parentElement.getBoundingClientRect();
+  const v = edV(), box = $("#edOv"), pv = rectZ(v.parentElement);
   if (!v.videoWidth || !pv.width) return;
   const s = Math.min(pv.width / v.videoWidth, pv.height / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
   box.style.left = `${(pv.width - w) / 2}px`; box.style.top = `${(pv.height - h) / 2}px`;
@@ -797,9 +801,9 @@ $("#undoBtn").onclick = () => edUndo(); $("#redoBtn").onclick = () => edRedo();
 function makeResizer(el, cssVar, key, axis, min, max) {            // resizable panels, remembered
   el.addEventListener("pointerdown", (e) => {
     e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("on");
-    const box = $("#editor").getBoundingClientRect();
+    const box = rectZ($("#editor"));
     const move = (ev) => {
-      const v = axis === "y" ? box.bottom - ev.clientY : box.right - ev.clientX;
+      const v = axis === "y" ? box.bottom - cy(ev) : box.right - cx(ev);
       const px = Math.min(max, Math.max(min, v)); $("#editor").style.setProperty(cssVar, `${px}px`); edLayout(); edOvBox();
       try { localStorage.setItem(key, String(px)); } catch {}
     };
@@ -983,7 +987,7 @@ function endTour() { tourI = -1; $("#tourTip").classList.add("hidden"); $("#tour
 function showTour() {
   const st = TOUR[tourI], el = st && document.querySelector(st.sel);
   if (!st || !el) { endTour(); return; }
-  const r = el.getBoundingClientRect(), tip = $("#tourTip"), ring = $("#tourRing");
+  const r = rectZ(el), tip = $("#tourTip"), ring = $("#tourRing"), innerWidth = window.innerWidth / zf(), innerHeight = window.innerHeight / zf();
   ring.style.left = `${r.left - 6}px`; ring.style.top = `${r.top - 6}px`; ring.style.width = `${r.width + 12}px`; ring.style.height = `${r.height + 12}px`;
   ring.classList.remove("hidden");
   tip.querySelector(".tstep").textContent = `Step ${tourI + 1} of ${TOUR.length}`; tip.querySelector("h3").textContent = st.t; tip.querySelector(".ttext").textContent = st.x;
