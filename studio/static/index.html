@@ -3,23 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Clipping Studio</title>
+<title>Signal Noir · AI Clipping Studio</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#171717">
+<meta name="theme-color" content="#090B0E">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Clipping Studio">
 <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
 <script src="/static/vendor/qrcode.js" defer></script>
 <script src="/static/app.js" defer></script>
+<script src="/static/signal.js" defer></script>
 </head>
 <body>
 
 <!-- Login / first-start password -->
 <div id="auth" class="auth hidden">
   <form id="authForm" class="card auth-card">
-    <div class="brand big"><span class="dot"></span>AI Clipping Studio</div>
+    <div class="brand big"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7"/><path d="M6 17h4l2.5-6 4 11 3-8 2 3H26"/></svg><span class="wordmark"><b>SIGNAL</b> NOIR</span></div><p class="authsub">AI Clipping Studio</p>
     <p id="authText" class="muted"></p>
     <label>Password <input id="pw1" type="password" autocomplete="current-password" required></label>
     <label id="pw2wrap" class="hidden">Type it again <input id="pw2" type="password" autocomplete="new-password"></label>
@@ -30,8 +31,8 @@
 
 <div id="shell" class="shell hidden">
   <aside class="side">
-    <div class="brand"><span class="dot"></span><span class="lbl">Clipping Studio</span></div>
-    <div class="brandline">Every moment, precisely captured.</div>
+    <div class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7"/><path d="M6 17h4l2.5-6 4 11 3-8 2 3H26"/></svg><span class="lbl wordmark"><b>SIGNAL</b> NOIR</span></div>
+    <div class="brandline">AI clipping studio</div>
     <nav>
       <button data-page="home" class="nav active">Home</button>
       <div class="navgroup">Streamers</div>
@@ -60,40 +61,74 @@
   <div class="workspace">
   <header id="topbar" class="topbar">
     <button id="sideToggle" class="iconbtn" type="button" aria-label="Fold the side menu" title="Fold the side menu"></button>
-    <div class="crumbs"><span class="proj">Clipping Studio</span><span class="sep">/</span><h2 id="pageTitle">Home</h2></div>
+    <div class="crumbs"><span class="proj">Signal Noir</span><span class="sep">/</span><h2 id="pageTitle">Home</h2></div>
     <span id="savedDot" class="saved hidden" aria-live="polite">Saved</span>
     <div class="topacts">
       <button id="undoBtn" class="iconbtn" type="button" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled></button>
       <button id="redoBtn" class="iconbtn" type="button" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled></button>
+      <button id="bellBtn" class="iconbtn bell" type="button" aria-label="Notifications" aria-expanded="false" title="Notifications"><span id="bellCount" class="bellcount hidden"></span></button>
+      <div id="notePanel" class="notepanel hidden" role="dialog" aria-label="Notifications"><div class="panel-h"><h2>Notifications</h2><span class="muted small">From this studio</span></div><div id="noteList"></div></div>
       <button id="paletteBtn" class="btn ghost small" type="button" title="Search actions (Ctrl+K)">Search <kbd>Ctrl K</kbd></button>
       <button id="exportBtn" class="btn primary" type="button" title="Export the selected clip">Export</button>
     </div>
   </header>
   <main>
 
-    <!-- Home -->
+    <!-- Home: Creator Command Center (Signal Noir). Every number comes from /api/home, /api/jobs, /api/live, /api/system. -->
     <section id="page-home" class="page active">
-      <div class="head"><div><h1>Home</h1><p class="muted">What your studio is doing right now.</p></div></div>
+      <div class="head cc-head">
+        <div><h1>Command Center</h1><p class="muted">What your studio is doing right now.</p></div>
+        <div class="cc-clock"><span class="mono" id="ccUpdated" title="When these numbers were last read">Reading…</span>
+          <button id="ccRefresh" class="iconbtn" type="button" aria-label="Refresh now" title="Refresh now"></button></div>
+      </div>
+      <div id="ccStatus" class="cc-status" role="list" aria-label="System status"></div>
       <div id="homeLoading"><div class="card"><div class="skel"></div><div class="skel short"></div></div>
-        <div class="bigacts"><div class="skelcard"></div><div class="skelcard"></div><div class="skelcard"></div></div></div>
+        <div class="cc-kpis"><div class="skelcard"></div><div class="skelcard"></div><div class="skelcard"></div><div class="skelcard"></div><div class="skelcard"></div></div></div>
       <div id="homeBody" class="hidden">
-        <div class="card hero">
+        <div class="card hero cc-hero">
           <p id="homeNow" class="nowtext"></p>
           <p id="homeWork" class="muted"></p>
           <p id="homeLoad" class="loadline"></p>
         </div>
+        <div id="ccKpis" class="cc-kpis"></div>
         <div class="bigacts">
           <button class="bigbtn primary" data-act="review" type="button"><b>Review new clips</b><span id="homeReviewSub">Post it or skip</span></button>
           <button class="bigbtn" data-act="addstreamer" type="button"><b>Add a streamer</b><span>Who should be clipped</span></button>
           <button class="bigbtn" data-act="clipone" type="button"><b>Clip a video</b><span>Paste a past stream or video link</span></button>
         </div>
-        <div class="card">
-          <h2>Needs your attention</h2>
-          <div id="homeAttention"></div>
-        </div>
-        <div class="card">
-          <div class="row between"><h2>Clipping by itself</h2></div>
-          <div id="homeAuto" class="autolist"></div>
+        <div class="cc-grid">
+          <div class="cc-col">
+            <div class="card cc-panel" id="ccJobsCard">
+              <div class="panel-h"><h2>AI processing</h2><span id="ccEngine" class="state"></span></div>
+              <div id="ccJobs"><div class="skel"></div><div class="skel short"></div></div>
+            </div>
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>Needs your attention</h2></div>
+              <div id="homeAttention"></div>
+            </div>
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>Recent activity</h2><span class="muted small">Real events from this studio</span></div>
+              <ol id="ccActivity" class="activity"><li class="muted">Reading…</li></ol>
+            </div>
+          </div>
+          <div class="cc-col">
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>Streamer monitor</h2><button class="btn small ghost" type="button" data-go="live">Live clipping</button></div>
+              <div id="ccStreamers"><div class="skel"></div><div class="skel short"></div></div>
+            </div>
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>Review queue</h2><button class="btn small ghost" type="button" data-go="review">Open Review</button></div>
+              <div id="ccReview"></div>
+            </div>
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>PC health</h2><button class="btn small ghost" type="button" data-go="system">Details</button></div>
+              <div id="ccHealth" class="gauges"></div>
+            </div>
+            <div class="card cc-panel">
+              <div class="panel-h"><h2>Clipping by itself</h2></div>
+              <div id="homeAuto" class="autolist"></div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -245,36 +280,55 @@
       </div>
     </section>
 
-    <!-- Live -->
+    <!-- Live: broadcast control room (Signal Noir). Every reading comes from /api/live; nothing here is simulated. -->
     <section id="page-live" class="page">
-      <div class="head">
+      <div class="head live-head">
         <div><h1>Live clipping</h1><p class="muted">Records streamers while they are live, watches their chat, and cuts a clip when chat gets excited.
           New clips appear under Review. Nothing is posted.</p></div>
+        <div class="row nomargin live-ctl">
+          <span id="onAir" class="onair" aria-live="polite">Standby</span>
+          <button id="startAll" class="btn small primary" type="button">Start all</button>
+          <button id="stopAll" class="btn small danger" type="button">Stop all</button>
+        </div>
       </div>
       <div id="netBanner"></div>
       <div id="liveWarn"></div>
-      <div class="card"><div class="row between"><div id="liveHealth" class="small"></div>
-        <div class="row nomargin"><button id="startAll" class="btn small primary" type="button">Start all</button>
-        <button id="stopAll" class="btn small danger" type="button">Stop all</button></div></div></div>
-      <div class="card autocard">
-        <div class="row between">
-          <div class="grow2"><h2>Auto mode</h2>
-            <p class="muted small">When ON, the studio checks every 2 minutes which streamers with "Permission confirmed" are LIVE, and starts recording, chat watching and automatic clipping for them (up to "Streamers at once" in Settings). It stays on after a restart. Nothing is ever posted.</p></div>
-          <label class="switch"><input type="checkbox" id="autoSwitch"><span class="slider"></span><b id="autoLabel">OFF</b></label>
+      <div class="console">
+        <div class="card autocard">
+          <div class="row between">
+            <div class="grow2"><h2>Auto mode</h2>
+              <p class="muted small">When ON, the studio checks every 2 minutes which streamers with "Permission confirmed" are LIVE, and starts recording, chat watching and automatic clipping for them (up to "Streamers at once" in Settings). It stays on after a restart. Nothing is ever posted.</p></div>
+            <label class="switch"><input type="checkbox" id="autoSwitch"><span class="slider"></span><b id="autoLabel">OFF</b></label>
+          </div>
+          <p id="autoDetail" class="small"></p>
+          <details class="autolog-wrap"><summary>Auto mode log</summary><ul id="autoLog" class="autolog small muted"></ul></details>
         </div>
-        <p id="autoDetail" class="small"></p>
-        <ul id="autoLog" class="autolog small muted"></ul>
+        <div class="card console-health">
+          <div class="panel-h"><h2>Studio readings</h2><div id="liveHealth" class="small"></div></div>
+          <div id="liveSys" class="sysstrip"></div>
+        </div>
       </div>
-      <div id="liveSys" class="sysstrip"></div>
+      <div class="panel-h sect"><h2>Channel monitors</h2><span class="muted small">Chat level is read every 3 seconds while this page is open</span></div>
       <div id="liveGrid" class="grid live"></div>
-      <div class="card">
-        <div class="row between"><h2>New live clips</h2><button class="btn small" data-go="library">Open Clip Library</button></div>
-        <div id="liveFeed" class="feed"></div>
+      <div class="card tl-card">
+        <div class="panel-h"><h2>Session timeline</h2>
+          <div class="seg" id="ltRange" role="radiogroup" aria-label="Time range">
+            <button type="button" data-min="15" role="radio">15 min</button><button type="button" data-min="60" class="on" role="radio">1 h</button><button type="button" data-min="360" role="radio">6 h</button>
+          </div></div>
+        <p class="muted small">Chat spikes the studio detected (dots) and the clips it cut (bars), per streamer. The line on the right is now.
+          Shows the last 15 detections and 8 live clips the studio keeps for this page.</p>
+        <div id="liveTimeline" class="ltl" aria-label="Session timeline"></div>
+        <div class="ltl-legend small"><span><i class="lg ev-ok"></i>Spike → clip made</span><span><i class="lg ev-wait"></i>Spike, waiting / skipped</span><span><i class="lg ev-bad"></i>Spike, failed</span><span><i class="lg clip"></i>Live clip</span></div>
       </div>
-      <div class="card">
-        <h2>Chat events</h2>
-        <p class="muted small">Why each event fired. A clip is cut a few seconds after the event.</p>
-        <div id="liveEvents"></div>
+      <div class="live-split">
+        <div class="card">
+          <div class="panel-h"><h2>Detected moments</h2><span class="muted small">Why each event fired. A clip is cut a few seconds after the event.</span></div>
+          <div id="liveEvents"></div>
+        </div>
+        <div class="card">
+          <div class="panel-h"><h2>New live clips</h2><button class="btn small ghost" data-go="library" type="button">Open Clip Library</button></div>
+          <div id="liveFeed" class="feed"></div>
+        </div>
       </div>
       <div class="card">
         <h2>Recovery events</h2>
@@ -285,7 +339,7 @@
         <div id="gapList"></div>
       </div>
       <div class="card">
-        <div class="row between"><h2>Recordings</h2><button id="recRefresh" class="btn small">Refresh</button></div>
+        <div class="row between"><h2>Recordings</h2><button id="recRefresh" class="btn small" type="button">Refresh</button></div>
         <p id="recInfo" class="muted small"></p>
         <div id="recList"></div>
       </div>
@@ -383,8 +437,8 @@
           <label>Creator <select id="vidStreamer"></select></label>
           <label>Source <select id="vidKind"><option value="file">Video file on this PC</option><option value="youtube">YouTube video link (yt-dlp)</option><option value="ytlive">YouTube live link (record, then clip)</option></select></label>
           <label class="grow">Path or link <input id="vidSource" placeholder="C:\Videos\creator.mp4  or  https://www.youtube.com/watch?v=..."></label>
-          <label>Clips <input id="vidTop" type="number" min="1" max="20" value="5" style="width:5em"></label>
-          <label>Live minutes <input id="vidMin" type="number" min="5" max="480" value="60" style="width:6em"></label>
+          <label>Clips <input id="vidTop" type="number" min="1" max="20" value="5" data-wem="5"></label>
+          <label>Live minutes <input id="vidMin" type="number" min="5" max="480" value="60" data-wem="6"></label>
           <button id="vidGo" class="btn" type="button">Start</button>
         </div>
         <p id="vidMsg" class="msg"></p>
@@ -497,9 +551,8 @@
         <h2>Look</h2>
         <p class="explain">The colours of the studio. Your choice is remembered on this PC.</p>
         <div class="themes" role="radiogroup" aria-label="Theme">
-          <button class="themebtn" data-theme-pick="noir" type="button" role="radio"><span class="sw noir"></span>Noir</button>
-          <button class="themebtn" data-theme-pick="midnight" type="button" role="radio"><span class="sw midnight"></span>Midnight</button>
-          <button class="themebtn" data-theme-pick="warm" type="button" role="radio"><span class="sw warm"></span>Warm Studio</button>
+          <button class="themebtn" data-theme-pick="noir" type="button" role="radio"><span class="sw noir"></span>Signal Noir</button>
+          <button class="themebtn" data-theme-pick="midnight" type="button" role="radio"><span class="sw midnight"></span>Signal Cyan</button>
         </div>
       </div>
       <div class="card" id="fxCard">
@@ -693,8 +746,8 @@
           general for the rest; hinglish for Hindi/Hinglish streamers). The themes are your guesses: edit them.</p>
         <div class="row">
           <label>Show theme <select id="hlGrp"></select></label>
-          <label>Not the same hook for a streamer for (days) <input id="hlDays" type="number" step="0.5" style="width:6em"></label>
-          <label>"Loud" means at least (dB above normal) <input id="hlLoud" type="number" step="1" style="width:6em"></label>
+          <label>Not the same hook for a streamer for (days) <input id="hlDays" type="number" step="0.5" data-wem="6"></label>
+          <label>"Loud" means at least (dB above normal) <input id="hlLoud" type="number" step="1" data-wem="6"></label>
           <button id="hlSaveSet" class="btn small" type="button">Save</button>
         </div>
         <div class="row"><label class="grow">Theme description <input id="hlTheme" maxlength="80"></label>
@@ -703,7 +756,7 @@
         <div id="hlList"></div>
         <div class="row"><label class="grow">New hook <input id="hlNewText" maxlength="48" placeholder="e.g. {name} DID NOT SEE THAT"></label>
           <label>Signal <select id="hlNewSig"></select></label>
-          <label>Theme <input id="hlNewGrp" maxlength="40" style="width:9em" placeholder="streamer or ch1"></label>
+          <label>Theme <input id="hlNewGrp" maxlength="40" data-wem="9" placeholder="streamer or ch1"></label>
           <button id="hlAdd" class="btn small primary" type="button">Add hook</button></div>
         <p id="hlMsg" class="msg"></p>
       </div>
@@ -734,15 +787,15 @@
         <h2>PC limits</h2>
         <p id="hwInfo" class="small"></p>
         <div class="row">
-          <label>Max live recordings at once (0 = Unlimited) <input name="live_max" type="number" min="0" max="1000" style="width:7em"></label>
-          <label title="Clip making and captions always run ONE at a time so the PC stays smooth; this only adds helper threads">Worker threads (heavy work still runs one at a time) <input name="jobs_parallel" type="number" min="1" max="32" style="width:6em"></label>
-          <label>Threads per ffmpeg <input name="ffmpeg_threads" type="number" min="1" max="64" style="width:6em"></label>
+          <label>Max live recordings at once (0 = Unlimited) <input name="live_max" type="number" min="0" max="1000" data-wem="7"></label>
+          <label title="Clip making and captions always run ONE at a time so the PC stays smooth; this only adds helper threads">Worker threads (heavy work still runs one at a time) <input name="jobs_parallel" type="number" min="1" max="32" data-wem="6"></label>
+          <label>Threads per ffmpeg <input name="ffmpeg_threads" type="number" min="1" max="64" data-wem="6"></label>
         </div>
         <div class="row">
-          <label>Pause NEW recordings below free RAM (MB) <input name="pause_ram_mb" type="number" min="100" style="width:7em"></label>
-          <label>... or above CPU % (1 min) <input name="pause_cpu_pct" type="number" min="50" max="100" style="width:6em"></label>
-          <label>Your internet speed (Mbit/s, 0 = unknown) <input name="connection_mbps" type="number" min="0" style="width:7em"></label>
-          <label>Show a notice when this many live clips wait (none are dropped) <input name="queue_max_live" type="number" min="3" style="width:6em"></label>
+          <label>Pause NEW recordings below free RAM (MB) <input name="pause_ram_mb" type="number" min="100" data-wem="7"></label>
+          <label>... or above CPU % (1 min) <input name="pause_cpu_pct" type="number" min="50" max="100" data-wem="6"></label>
+          <label>Your internet speed (Mbit/s, 0 = unknown) <input name="connection_mbps" type="number" min="0" data-wem="7"></label>
+          <label>Show a notice when this many live clips wait (none are dropped) <input name="queue_max_live" type="number" min="3" data-wem="6"></label>
         </div>
         <p class="warn-text small">Unlimited (0) can overload a weak computer: recordings use disk (about 3.6 GB per hour per
           1080p60 stream) and internet (about 6-8 Mbit/s each). When the PC struggles (low RAM, CPU maxed, disk nearly full,
