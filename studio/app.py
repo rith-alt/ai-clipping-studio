@@ -850,6 +850,25 @@ def preview_edits(cid):
     return ok(**editpreview.preview(c, body().get("state")))
 
 
+@app.get("/api/clips/<int:cid>/hook_ideas")
+def hook_ideas(cid):
+    """Editor: 3 situation-based hook options (unique, with a one-line why), the post caption and the question."""
+    import situation
+    c, _ = clip_or_404(cid)
+    return ok(**situation.ideas(c))
+
+
+@app.post("/api/clips/<int:cid>/hook_ideas/use")
+def hook_ideas_use(cid):
+    """You picked an idea: its template is not used again next for this streamer, its text never again."""
+    import situation
+    c, _ = clip_or_404(cid)
+    d = body()
+    root = store.family_root(c) or c
+    situation.record(root["streamer"], str(d.get("template") or "")[:30], store.parse_hook(str(d.get("text") or "")))
+    return ok()
+
+
 @app.post("/api/clips/<int:cid>/edits/texts")
 def preview_texts(cid):
     """Editor: one small picture per text layer, drawn by the same code the Save uses."""

@@ -400,6 +400,14 @@ def with_best_line(opts, sig):
 def choose(sig, channel_id, style=None):
     """(hook text or '', options). The channel's 'no hook' setting is respected; the best grounded option wins."""
     opts = with_best_line(options(sig, channel_id), sig)
+    try:
+        import situation
+        if situation.enabled():                            # situation hooks (2026-11-20): unique, from real details
+            sit = situation.for_new_clip(sig)
+            have = {o["text"] for o in sit}
+            opts = sit + [o for o in opts if o.get("text") not in have]
+    except Exception as e:
+        print(f"[hooks] situation hooks skipped: {e}")
     if style is None:
         import channels
         style = channels.style(channel_id)                 # Unsorted: the "Unsorted look" setting (Viral default)
@@ -412,6 +420,12 @@ def choose(sig, channel_id, style=None):
             opts.append(neutral)
     if style and style.get("hook_mode") == "none":         # the channel profile says: no hook
         return "", opts
+    if opts and opts[0].get("situation"):
+        try:
+            import situation
+            situation.record(sig.get("streamer") or "", opts[0]["situation"], opts[0]["text"])
+        except Exception as e:
+            print(f"[hooks] situation record skipped: {e}")
     if opts and (opts[0].get("source") == "hook library" or opts[0].get("v3")) and not opts[0].get("neutral"):
         try:
             import hooklib

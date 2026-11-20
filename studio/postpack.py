@@ -253,17 +253,31 @@ def texts(c):
             prompt = paired
     except Exception as e:
         print(f"[postpack] paired comment prompt skipped: {e}")
+    sit_line = ""
+    try:
+        import situation
+        if situation.enabled():                         # the situation in one or two sentences (not the hook)
+            s = situation.read(root)
+            sit_line = situation.caption(s)
+            if prompt == (pw.get("comment_prompt") or "What would you have done here? 👇"):   # no paired prompt
+                prompt = situation.question(s)
+    except Exception as e:
+        print(f"[postpack] situation caption skipped: {e}")
+    if sit_line and not first:
+        first = sit_line
     save = "Save this for when you play 📌" if root.get("channel") == 3 else ""     # Secrets clips
     yt_desc = "\n".join(x for x in (first, prompt, save or None, "", credit,
                                     "Used with permission." + (" Captions are automatic." if has_caps else ""), "",
                                     " ".join(yt_tags)) if x is not None)
-    ig = "\n".join(x for x in (title, prompt, save or None, "", credit, "Used with permission.", "", " ".join(ig_tags))
+    ig = "\n".join(x for x in (title, sit_line or None, prompt, save or None, "", credit, "Used with permission.", "",
+                                " ".join(ig_tags))
                    if x is not None)
     if len(ig) > IG_MAX:
         ig = ig[:IG_MAX]
     return {"title": title, "yt_title": yt_title, "yt_description": yt_desc, "ig_caption": ig,
             "hashtags": " ".join(yt_tags), "hashtags_ig": " ".join(ig_tags), "credit": credit, "link": link,
-            "comment_prompt": prompt, "save_line": save, "score": pw.get("score"), "score_label": pw.get("label")}
+            "comment_prompt": prompt, "save_line": save, "score": pw.get("score"), "score_label": pw.get("label"),
+            "situation_caption": sit_line}
 
 
 def write_txt(c, pack=None):

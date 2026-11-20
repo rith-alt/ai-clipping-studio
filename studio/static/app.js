@@ -834,6 +834,8 @@ function edInspector(c, d) {
     <label>Hook (first ${Math.round(d.hook_seconds || 3)} s) <input id="edHook" maxlength="40" placeholder="Short hook text" autocomplete="off"></label>
     <label class="check small"><input type="checkbox" id="edHookOff"> No hook</label>
     <p id="edHookErr" class="err small hidden">Up to 40 English letters, numbers, spaces and ! ? . , ' - only.</p>
+    <div class="hookideas"><div class="row between nomargin"><span class="small muted">Ideas from this moment</span><button id="edIdeasMore" class="linkbtn small" type="button">Refresh</button></div>
+      <ul id="edIdeas" class="ideas"><li class="muted small">Reading the moment…</li></ul></div>
     <label>Caption style <select id="edCap"><option value="">Channel default</option>${opts(d.cap_styles)}</select></label>
     ${ed.words.length ? "" : '<p class="muted small">No captions text for this clip yet, so the caption preview is empty. Captions are made when you Save.</p>'}
     <h3 class="insp-h">Text</h3>
@@ -883,7 +885,22 @@ function edInspector(c, d) {
     edChange(`${x.checked ? "Turned on" : "Turned off"}: ${d.fx_names[x.dataset.cfx]}`, () => (ed.st.fx[x.dataset.cfx] = x.checked))));
   if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
-  edTextWire(); edTextPanel();
+  edTextWire(); edTextPanel(); edIdeas();
+  $("#edIdeasMore").onclick = () => edIdeas();
+}
+async function edIdeas() {                          // 3 unique hooks from the moment's real details, each with why
+  const ul = $("#edIdeas"); if (!ul || !ed.rootId) return;
+  const root = ed.rootId;
+  let d; try { d = await api(`/api/clips/${root}/hook_ideas`); } catch (err) { ul.innerHTML = `<li class="err small">${esc(err.message)}</li>`; return; }
+  if (ed.rootId !== root) return;
+  ul.innerHTML = d.hooks.length ? d.hooks.map((h, i) => `<li><button type="button" class="idea" data-i="${i}"><b>${esc(h.text)}</b><span>${esc(h.why)}</span></button></li>`).join("")
+    : '<li class="muted small">No new idea: every true hook for this moment is already used on another clip.</li>';
+  $$("#edIdeas .idea").forEach((b) => (b.onclick = () => {
+    const h = d.hooks[Number(b.dataset.i)];
+    edChange(`Hook idea: ${h.text}`, () => { ed.st.hook = h.text; ed.st.hook_off = false; });
+    const v = edV(); v.pause(); v.currentTime = Math.max(0, ed.inT) + 0.3; edOverlay();
+    api(`/api/clips/${root}/hook_ideas/use`, { method: "POST", body: { text: h.text, template: h.template } }).catch(() => {});
+  }));
 }
 // ----- your own text layers (2026-11-20): drawn by the PC with the same code the Save uses (textlayers.py) -----
 // Times in the editor are clip times (0 = start of this file); the server keeps source times (like start/end).
