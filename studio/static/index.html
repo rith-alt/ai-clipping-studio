@@ -804,6 +804,12 @@
           1080p60 stream) and internet (about 6-8 Mbit/s each). When the PC struggles (low RAM, CPU maxed, disk nearly full,
           internet too slow) NEW recordings are paused with a warning; running recordings are never stopped and nothing is
           ever deleted. Recording never waits for the clip queue.</p>
+        <label class="check"><input name="heavy_wait_fullscreen" type="checkbox"> Big renders wait while a game or video is full screen
+          (posting, scores and thumbnails never wait)</label>
+        <label>Never treat these as games (one program name per line, for example chrome)
+          <textarea name="fullscreen_never" rows="5" spellcheck="false"></textarea></label>
+        <p id="hwFsNow" class="small muted"></p>
+        <div class="row"><button id="hwFsReset" class="btn" type="button">Put back the default list</button></div>
         <div class="row end"><span id="hwMsg" class="msg"></span><button class="btn primary">Save</button></div>
       </form>
       <div id="updCard" class="card">

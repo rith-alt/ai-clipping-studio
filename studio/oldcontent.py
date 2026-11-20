@@ -288,7 +288,7 @@ class OldContent:
 
     def _low(self):
         import loadgate
-        why = loadgate.idle_reason(self.worker)
+        why = loadgate.idle_reason(self.worker, "old_cut")
         if why:
             return f"Waiting for an idle PC ({why}). Carries on by itself."
         c = cfg()

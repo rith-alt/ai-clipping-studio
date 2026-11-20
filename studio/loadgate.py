@@ -10,7 +10,8 @@ Memory, per job kind (8 GB laptops, 2026-11-20):
   * Never wait forever: a job that waited SLOW_AFTER_S (20 min) runs in "slow and safe" mode (1 ffmpeg thread,
     2 whisper threads, Windows' lowest priority) as long as Windows' committed memory keeps SLOW_HEADROOM_MB (300 MB)
     free after the job's need. Recordings run at normal priority, so they always come first.
-Also busy = CPU above 85 % for a whole minute, or a full-screen program (a game, a full-screen video) in front.
+Also busy = CPU above 85 % for a whole minute. HEAVY work (renders, captions, whisper) also waits while a real
+game or video player is full screen; normal maximised apps (Claude, Chrome, Explorer, Office...) never count.
 Background extras (card thumbnails, caption backfill, old-content clipping) wait for 'idle': not busy, no clip job
 running or waiting, CPU under 50 % for a minute."""
 import ctypes
@@ -267,52 +268,129 @@ class _MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", _RECT), ("rcWork", _RECT), ("dwFlags", ctypes.c_ulong)]
 
 
-def fullscreen_app():
-    """Name of the full-screen program in front (a game, a full-screen video), or ''."""
+# Only HEAVY work waits while a game or video is full screen (renders, captions, whisper). Light jobs (posting, scores,
+# thumbnails, checks) never wait for it.
+HEAVY_FS = {k for k, v in NEED_MB.items() if v >= RENDER_MB} | {"caption", "upload_copy", "find"}
+# Normal maximised programs are never a "game", even when they cover the whole screen. The owner can edit this list
+# (Settings > PC limits > "Never treat these as games"). Program names without ".exe", any case.
+NEVER_DEFAULT = ["claude", "chrome", "msedge", "firefox", "brave", "opera", "explorer", "winword", "excel", "powerpnt",
+                 "outlook", "onenote", "ms-teams", "teams", "code", "python", "pythonw", "msedgewebview2",
+                 "windowsterminal", "cmd", "powershell", "notepad", "applicationframehost", "clipstudio"]
+VIDEO_PLAYERS = {"vlc", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "potplayer", "potplayermini", "potplayermini64",
+                 "mpv", "wmplayer", "video.ui", "microsoft.media.player", "kmplayer", "kmplayer64x", "gom", "smplayer",
+                 "mediaplayer", "netflix", "primevideo", "disneyplus"}
+GAME_NAMES = {"fortniteclient-win64-shipping", "valorant-win64-shipping", "cs2", "csgo", "gta5", "gta5_enhanced",
+              "gtavi", "rocketleague", "minecraft.windows", "robloxplayerbeta", "r5apex", "overwatch", "eldenring",
+              "league of legends", "dota2", "rdr2", "cod", "bf2042", "fifa", "fc25", "fc26", "pubg", "tslgame",
+              "destiny2", "eurotrucks2", "forzahorizon5", "cyberpunk2077", "witcher3", "starfield", "marvelrivals"}
+GAME_DIRS = ("\\steamapps\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\gog galaxy\\games\\", "\\gog games\\",
+             "\\ubisoft game launcher\\games\\", "\\ea games\\", "\\electronic arts\\", "\\rockstar games\\",
+             "\\battle.net\\", "\\blizzard entertainment\\", "\\games\\", "\\modifiablewindowsapps\\")
+
+
+def never_list():
+    v = store.get_setting("fullscreen_never", None)
+    if not isinstance(v, list):
+        v = NEVER_DEFAULT
+    return [_norm(x) for x in v if _norm(x)]
+
+
+def _norm(name):
+    n = str(name or "").strip().strip("\"'").lower().replace("/", "\\").rsplit("\\", 1)[-1]
+    return n[:-4] if n.endswith(".exe") else n
+
+
+def parse_never(text):
+    """Settings box text (one name per line or comma separated) -> clean list."""
+    items = [_norm(x) for x in str(text or "").replace(",", "\n").splitlines()]
+    out = []
+    for x in items:
+        if x and x not in out and len(x) <= 80:
+            out.append(x)
+    return out[:200]
+
+
+def _front():
+    """(program name without .exe, full exe path), lower case, of the window in front; ('', '') if unknown."""
     try:
         u32 = ctypes.windll.user32
-        st = ctypes.c_int(0)
-        # Windows' own answer: 3 = a Direct3D full-screen game, 4 = presentation mode
-        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(st)) == 0 and st.value in (3, 4):
-            return _front_name() or "a full-screen game"
+        pid = ctypes.c_ulong(0)
+        u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
+        p = psutil.Process(pid.value)
+        try:
+            path = p.exe().lower()
+        except Exception:
+            path = ""
+        return _norm(p.name()), path
+    except Exception:
+        return "", ""
+
+
+def _covers_screen():
+    try:
+        u32 = ctypes.windll.user32
         hwnd = u32.GetForegroundWindow()
         if not hwnd:
-            return ""
+            return False
         cls = ctypes.create_unicode_buffer(64)
         u32.GetClassNameW(hwnd, cls, 64)
         if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):      # the desktop itself
-            return ""
+            return False
         r = _RECT()
         u32.GetWindowRect(hwnd, ctypes.byref(r))
         mon = u32.MonitorFromWindow(hwnd, 2)
         mi = _MONITORINFO()
         mi.cbSize = ctypes.sizeof(_MONITORINFO)
         if not u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
-            return ""
+            return False
         m = mi.rcMonitor
-        if r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom:
-            return _front_name() or "a full-screen program"
+        return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
     except Exception:
-        return ""
+        return False
+
+
+def _exclusive():
+    """Windows' own answer: 3 = a Direct3D game in exclusive full screen."""
+    try:
+        st = ctypes.c_int(0)
+        return ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(st)) == 0 and st.value == 3
+    except Exception:
+        return False
+
+
+def is_game(name, path, exclusive, covers, never=None):
+    """The rule, without Windows calls (so it can be tested): a real game or video in front, full screen?"""
+    never = never_list() if never is None else never
+    if name and name in never:
+        return False
+    if exclusive:
+        return True
+    if not covers or not name:
+        return False
+    return name in VIDEO_PLAYERS or name in GAME_NAMES or any(d in (path or "") for d in GAME_DIRS)
+
+
+def fullscreen_app():
+    """Name of the game / video player in front, full screen, or ''. Normal maximised apps never count."""
+    name, path = _front()
+    ex = _exclusive()
+    if is_game(name, path, ex, _covers_screen() if not ex else True):
+        return name or "a full-screen game"
     return ""
 
 
-def _front_name():
-    try:
-        u32 = ctypes.windll.user32
-        pid = ctypes.c_ulong(0)
-        u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
-        return psutil.Process(pid.value).name().rsplit(".", 1)[0]
-    except Exception:
-        return ""
+def front_info():
+    """For Settings: what is in front now and whether it counts as a game."""
+    name, path = _front()
+    return {"name": name, "game": bool(fullscreen_app()), "never": name in never_list()}
 
 
 # ---------------------------------------------------------------- the checks
-def _other_reason():
+def _other_reason(kind="live_clip"):
     s = settings()
     if cpu_all_high(s["heavy_max_cpu"]):
         return f"the processor has been busy for a minute ({cpu_minute():.0f}%)"
-    if s["heavy_wait_fullscreen"]:
+    if s["heavy_wait_fullscreen"] and kind in HEAVY_FS:
         fs = fullscreen_app()
         if fs:
             return f"you are using {fs} full screen"
@@ -324,7 +402,7 @@ def decide(kind, waited_s=0.0):
     {"ok", "mode": normal|slow, "threads", "whisper_threads", "priority", "reason", "need_mb"}."""
     full = full_threads()
     room = free_mb() - RESERVE_MB
-    other = _other_reason()
+    other = _other_reason(kind)
     need_full, need_low, need_slow = need_mb(kind, full), need_mb(kind, 2), need_mb(kind, 1)
     base = {"ok": True, "mode": "normal", "whisper_threads": 4, "priority": BELOW_NORMAL, "reason": ""}
     if not other:

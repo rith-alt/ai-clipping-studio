@@ -3053,10 +3053,16 @@ $("#stopAll")?.addEventListener("click", async () => {
   catch (e) { toast(e.message, true); }
 });
 const HW_KEYS = ["live_max", "jobs_parallel", "ffmpeg_threads", "pause_ram_mb", "pause_cpu_pct", "connection_mbps", "queue_max_live"];
+let HW_FS_DEF = [];
+$("#hwFsReset")?.addEventListener("click", () => { $("#hwForm").fullscreen_never.value = HW_FS_DEF.join("\n"); $("#hwMsg").className = "msg"; $("#hwMsg").textContent = "Default list put back. Press Save."; });
 async function loadHardware() {
   const d = await api("/api/hardware").catch(() => null);
   if (!d) return;
   const f = $("#hwForm"); HW_KEYS.forEach((k) => (f[k].value = d.settings[k]));
+  const fs = d.fullscreen || {}; HW_FS_DEF = fs.defaults || [];
+  f.heavy_wait_fullscreen.checked = !!fs.wait; f.fullscreen_never.value = (fs.never || []).join("\n");
+  const nw = fs.now || {};
+  $("#hwFsNow").textContent = nw.name ? `Right now in front: ${nw.name} (${nw.game ? "counts as a game or video: big renders wait" : nw.never ? "on the never list: does not count" : "not a game or video: does not count"}).` : "";
   const x = d.detected, h = d.health;
   $("#hwInfo").innerHTML = `This PC: ${x.threads} CPU threads, ${x.ram_gb} GB RAM, ${x.disk_free_gb ?? "N/A"} GB free on the recordings disk.
     Suggested for it: ${d.defaults.live_max} recordings, ${d.defaults.jobs_parallel} job(s) at once. Running now: ${d.threads_running} job thread(s).
@@ -3065,6 +3071,7 @@ async function loadHardware() {
 }
 $("#hwForm")?.addEventListener("submit", async (e) => {
   e.preventDefault(); const f = e.target, b = {}; HW_KEYS.forEach((k) => (b[k] = f[k].value));
+  b.heavy_wait_fullscreen = f.heavy_wait_fullscreen.checked; b.fullscreen_never = f.fullscreen_never.value;
   try { const r = await api("/api/hardware", { method: "PUT", body: b }); $("#hwMsg").className = "msg ok"; $("#hwMsg").textContent = "Saved. " + (r.note || ""); loadHardware(); }
   catch (err) { $("#hwMsg").className = "msg err"; $("#hwMsg").textContent = err.message; }
 });

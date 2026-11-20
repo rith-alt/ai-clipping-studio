@@ -94,7 +94,7 @@ class Backfill:
             self.status = f"Waiting: only {free / 1e6:.0f} MB RAM free. {todo} older clip(s) have no captions."
             return
         import loadgate
-        why = loadgate.idle_reason(self.worker)
+        why = loadgate.idle_reason(self.worker, "caption")
         if why:
             self.status = f"Waiting for an idle PC ({why}). {todo} older clip(s) have no captions."
             return

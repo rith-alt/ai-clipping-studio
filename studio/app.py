@@ -1101,14 +1101,21 @@ def get_hardware():
     recs = [livemgr.recs[n] for n in livemgr.active() if n in livemgr.recs]
     return ok(detected=hwprofile.detect(), defaults=hwprofile.defaults_for(hwprofile.detect()),
               settings=hwprofile.settings(), first=store.get_setting("hw_v1"), health=hwprofile.health(recs),
-              threads_running=getattr(worker, "threads", 1))
+              threads_running=getattr(worker, "threads", 1),
+              fullscreen={"wait": bool(loadgate.settings()["heavy_wait_fullscreen"]), "never": loadgate.never_list(),
+                          "defaults": loadgate.NEVER_DEFAULT, "now": loadgate.front_info()})
 
 
 @app.put("/api/hardware")
 def put_hardware():
-    vals = hwprofile.parse(body())
+    d = body()
+    vals = hwprofile.parse(d)
     for k, v in vals.items():
         store.set_setting(k, v)
+    if "fullscreen_never" in d:
+        store.set_setting("fullscreen_never", loadgate.parse_never(d["fullscreen_never"]))
+    if "heavy_wait_fullscreen" in d:
+        store.set_setting("heavy_wait_fullscreen", bool(d["heavy_wait_fullscreen"]))
     note = " 'Jobs at the same time' takes effect after a restart." if "jobs_parallel" in vals else ""
     return ok(note=note.strip())
 
