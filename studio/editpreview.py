@@ -1,0 +1,230 @@
+"""Editor live preview, drawn with the render's own layout code (2026-11-20).
+
+The editor shows the hook and the captions as small transparent pictures made here with the SAME code that places
+them in the final video (viral.headline_layout for the hook, captions_v2.make_ass for the caption lines) and the
+same font files, so the preview looks like the render. No video is rendered: one caption line is one small PNG
+(a few ms each, made the first time it is shown, kept in memory).
+"""
+import io
+import json
+import re
+
+import store
+from editsave import _info, _words, clean_of, clean_state, shown
+
+PREVIEW_SCALE = 0.5                  # pictures at half size (the preview is much smaller than 1080 px anyway)
+# Measured against real rendered frames (2026-11-20, Anton viral captions, 3 moments): libass draws the letters 2%
+# smaller, 13 px lower (at size 202) and 4 px further right than a plain FreeType drawing of the same line.
+LIBASS_SIZE, LIBASS_DY, LIBASS_DX = 0.98, 0.064, 4
+_PREV = {}                           # key -> preview data (the last few)
+_PNG = {}                            # (key, part) -> PNG bytes
+
+
+def _anchor(info):
+    """Where the viral headline sits for this clip (from its info file, as the layout placed it)."""
+    pl = str(((info.get("layout") or {}).get("hook_on_screen") or {}).get("placement", ""))
+    m = re.search(r"top at y (\d+)", pl)
+    if m:
+        return f"y:{m.group(1)}"
+    return "facecam_edge" if "facecam" in pl.lower() else "top"
+
+
+def caption_cfg(root, clean, s):
+    """The caption settings the caption job will use for this clip after Save (same steps as captions.caption_job)."""
+    import captions_v2
+    import channels
+    import viral
+    import viralfx
+    look = "viral" if s.get("layout") else viral.look_of_clip(clean)
+    ch = channels.style(root.get("channel"), look=look)
+    cfg = {**store.caption_settings(), **(ch["captions"] if ch else {})}
+    if ch and ch.get("look") == "viral":
+        cfg["caption_engine"] = "v2"
+    lay = _info(clean).get("layout") or {}
+    if lay.get("caption_y"):
+        cfg["caption_engine"] = "v2"
+        cfg["caption_y"] = int(lay["caption_y"])
+        if lay.get("caption_scale") and cfg.get("caption_size"):
+            cfg["caption_size"] = round(cfg["caption_size"] * float(lay["caption_scale"]))
+    if s.get("cap_style") in captions_v2.EFFECTS:
+        cfg["caption_engine"], cfg["caption_effect"] = "v2", s["cap_style"]
+    fx = viralfx.settings(s.get("fx"))
+    cfg.update(fx_keywords=fx["fx_keywords"], fx_emoji=fx["fx_emoji"], fx_key_extra=sorted(viralfx.learned_key_words()))
+    return cfg, look
+
+
+def _hook_geo(text, look, anchor):
+    import layout
+    import viral
+    t = layout.hook_text(text or "").strip()
+    if not t:
+        return None
+    return viral.headline_layout(t, anchor if look == "viral" else "top")
+
+
+def _box(g):
+    """Rectangle [x, y, w, h] (1080x1920 px) around a drawn headline, outline included."""
+    if not g:
+        return None
+    pad = g["bw"] + 4
+    x0 = min(w["x"] for w in g["words"]) - pad
+    x1 = max(w["x"] + w["w"] for w in g["words"]) + pad
+    y0 = g["top"] - pad
+    y1 = g["top"] + g["block_h"] + pad + round(g["size"] * 0.12)
+    return [round(x0), round(y0), round(x1 - x0), round(y1 - y0)]
+
+
+def preview(c, state):
+    """Everything the editor needs to draw the hook and captions like the final video, for this state."""
+    import captions_v2
+    import hashlib
+    root = store.family_root(c) or c
+    best = shown(root)
+    clean = clean_of(best)
+    s = clean_state(c, state, check_range=False)
+    ic = _info(clean)
+    burned = best["id"] == clean["id"] and best.get("variant") == "captions"   # no copy without captions exists
+    words = [] if burned else _words(best, clean)
+    cfg, look = caption_cfg(root, clean, s)
+    anchor = _anchor(ic)
+    sig = json.dumps([root["id"], clean["id"], {k: v for k, v in s.items() if k not in ("start", "end")}, len(words),
+                      words[-1]["b"] if words else 0, cfg, anchor, look], sort_keys=True, default=str)
+    key = hashlib.sha1(sig.encode()).hexdigest()[:16]
+    if key not in _PREV:
+        events, draw = [], None
+        if words:
+            effect = cfg.get("caption_effect", "pop") if cfg.get("caption_engine", "v2") == "v2" else "pop"
+            _, inf = captions_v2.make_ass(words, cfg, effect, events=events)
+            draw = inf.get("draw")
+        old = _hook_geo(((ic.get("layout") or {}).get("hook_on_screen") or {}).get("text") or ic.get("hook_used"),
+                        look, anchor)
+        new = None if s["hook_off"] else _hook_geo(s["hook"], look, anchor)
+        _PREV[key] = {"events": events, "draw": draw, "hook": new, "old_hook": old,
+                      "approx": cfg.get("caption_engine", "v2") != "v2" or look != "viral"}
+        while len(_PREV) > 12:
+            gone = next(iter(_PREV))
+            _PREV.pop(gone)
+            for k in [k for k in _PNG if k[0] == gone]:
+                _PNG.pop(k)
+    p = _PREV[key]
+    band = None
+    if p["draw"]:
+        h = round(p["draw"]["size"] * 2.8)
+        band = {"top": (p["events"][0]["y"] if p["events"] else 1400) - h // 2, "h": h}
+    hb = _box(p["hook"])
+    return {"key": key, "events": [{"a": e["a"], "b": e["b"]} for e in p["events"]], "band": band,
+            "hook": {"top": hb[1], "h": hb[3], "anim": bool(p["hook"]["anim"])} if hb else None,
+            "old_hook_box": _box(p["old_hook"]), "burned": burned, "approx": p["approx"]}
+
+
+def _png(im):
+    b = io.BytesIO()
+    im.save(b, "PNG", compress_level=3)
+    return b.getvalue()
+
+
+def _rgb(hx, a=255):
+    hx = str(hx or "FFFFFF").lstrip("#")
+    return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), a)
+
+
+def caption_png(key, i):
+    """One caption line as a transparent picture (the band around its line), drawn as libass draws it:
+    same font file and size rule, faux bold, outline under all letters, current word / key words coloured."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    import captions_v2
+    if (key, i) in _PNG:
+        return _PNG[(key, i)]
+    p = _PREV.get(key)
+    if not p or not p["draw"] or not (0 <= i < len(p["events"])):
+        return None
+    d, ev, S = p["draw"], p["events"][i], PREVIEW_SCALE
+    size = d["size"]
+    path = captions_v2.FONT_FILES.get(d["family"])
+    m = captions_v2._font_metric(d["family"])
+    em, bold = (m[1], m[2]) if m else (0.8, 0.0)       # libass: ascent+descent = the font size; faux bold widening
+    W, H = round(1080 * S), round(round(size * 2.8) * S)
+
+    def font(scale):
+        if path and path.exists():
+            return ImageFont.truetype(str(path), max(4, round(size * em * scale * S * LIBASS_SIZE)))
+        return ImageFont.load_default()
+    try:
+        emo_font = ImageFont.truetype(r"C:\Windows\Fonts\seguiemj.ttf", max(4, round(size * em * S)))
+    except OSError:
+        emo_font = None
+    items, x = [], 0.0
+    space = font(1.0).getlength(" ")
+    for part in ev["parts"]:
+        f = font(part["scale"])
+        wd = f.getlength(part["t"]) + len(part["t"]) * bold * size * part["scale"] * S * LIBASS_SIZE
+        items.append((part, f, x, wd))
+        x += wd + space
+        if part.get("emoji") and emo_font:
+            x += emo_font.getlength(part["emoji"]) + space
+    x0 = (W - (x - space)) / 2 + LIBASS_DX * S
+    asc = max(f.getmetrics()[0] for _, f, _, _ in items)
+    tall = max(sum(f.getmetrics()) for _, f, _, _ in items)
+    base = H / 2 - tall / 2 + asc + LIBASS_DY * size * S  # alignment 5: the line box is centred on y
+    effect = d["effect"]
+    edge = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    de = ImageDraw.Draw(edge)
+    for part, f, px, wd in items:                         # 1) outlines (and the box) under every word
+        if part["kind"] == "hidden":
+            continue
+        fb = max(0, round(bold * size * part["scale"] * S / 2))
+        ol = round(d["outline"] * part["scale"] * S)
+        pos = (x0 + px, base)
+        if effect == "box" and part["kind"] == "active":
+            bb = de.textbbox(pos, part["t"], font=f, anchor="ls", stroke_width=fb)
+            pad = round(d["box_pad"] * S)
+            de.rectangle([bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[3] + pad], fill=_rgb(d["hi"]))
+            continue
+        if effect == "glow" and part["kind"] == "active":
+            ol = round((d["outline"] + 4) * S)
+        if d["shadow"]:
+            sh = max(1, round(d["shadow"] * S))
+            de.text((pos[0] + sh, pos[1] + sh), part["t"], font=f, anchor="ls", fill=(0, 0, 0, 140),
+                    stroke_width=fb + ol, stroke_fill=(0, 0, 0, 140))
+        de.text(pos, part["t"], font=f, anchor="ls", fill=_rgb(d["edge"]), stroke_width=fb + ol,
+                stroke_fill=_rgb(d["edge"]))
+    if effect == "glow":
+        edge = edge.filter(ImageFilter.GaussianBlur(2.5 * S))
+    im = Image.alpha_composite(Image.new("RGBA", (W, H), (0, 0, 0, 0)), edge)
+    dt = ImageDraw.Draw(im)
+    for part, f, px, wd in items:                         # 2) the letters on top
+        if part["kind"] == "hidden":
+            continue
+        fb = max(0, round(bold * size * part["scale"] * S / 2))
+        col = d["text"] if part["kind"] == "plain" else \
+            d["on_box"] if (effect == "box" and part["kind"] == "active") else d["hi"]
+        dt.text((x0 + px, base), part["t"], font=f, anchor="ls", fill=_rgb(col), stroke_width=fb, stroke_fill=_rgb(col))
+        if part.get("emoji") and emo_font:
+            try:
+                dt.text((x0 + px + wd + space, base), part["emoji"], font=emo_font, anchor="ls", embedded_color=True)
+            except Exception:
+                pass
+    _PNG[(key, i)] = _png(im)
+    return _PNG[(key, i)]
+
+
+def hook_png(key):
+    """The new hook as a transparent picture, drawn like ffmpeg drawtext draws it in the render."""
+    from PIL import Image, ImageDraw, ImageFont
+    import viral
+    if (key, "hook") in _PNG:
+        return _PNG[(key, "hook")]
+    p = _PREV.get(key)
+    g = p and p["hook"]
+    if not g:
+        return None
+    S = PREVIEW_SCALE
+    bx = _box(g)
+    im = Image.new("RGBA", (round(1080 * S), round(bx[3] * S)), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    f = ImageFont.truetype(g["font"], round(g["size"] * S))
+    for w in g["words"]:
+        dr.text((w["x"] * S, (w["y"] - bx[1]) * S), w["t"], font=f, anchor="la",
+                fill=viral.YELLOW if w["key"] else "#FFFFFF", stroke_width=round(g["bw"] * S), stroke_fill="#000000")
+    _PNG[(key, "hook")] = _png(im)
+    return _PNG[(key, "hook")]

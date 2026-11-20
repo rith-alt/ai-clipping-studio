@@ -103,17 +103,16 @@ def _lines(words, font, max_w):
     return best[1] if best else None
 
 
-def headline_filter(text, anchor="facecam_edge"):
-    """drawtext filters (one per word, so one word can be yellow) and the reason for the placement.
+def headline_layout(text, anchor="facecam_edge"):
+    """Where every word of the headline goes (1080x1920 px): used by the render (headline_filter) AND by the editor's
+    live preview (editsave.py), so the preview is drawn exactly like the final video. None if there is no text.
     anchor 'facecam_edge': the block sits over the lower edge of the 640 px facecam panel.
     anchor 'top': no facecam panel; the block starts at the top safe margin (8%)."""
     from PIL import ImageFont
-    import channels
     words = text.split()
     if not words:
-        return "null", ""
+        return None
     ff = font_file()
-    fontfile = channels.hook_fontfile(FONTS[font_name()][0])
     max_w = 1080 - 2 * 50
     size, lines, font = 160, None, None
     while size >= 84:
@@ -144,8 +143,7 @@ def headline_filter(text, anchor="facecam_edge"):
     anim = bool(store.get_setting("fx_hook_anim", True))
     if anim:
         bw += 2                                  # bolder edge
-    parts, idx = [], 0
-    hook_key = YELLOW.replace("#", "0x")
+    out, idx = [], 0
     for li, ln in enumerate(lines):
         lw = sum(font.getlength(w) for w in ln) + sp * (len(ln) - 1)
         x = (1080 - lw) / 2
@@ -153,14 +151,29 @@ def headline_filter(text, anchor="facecam_edge"):
         y_cap_top = top + li * line_h
         y = y_cap_top - (asc - cap)
         for w in ln:
-            colour = hook_key if idx == k else "0xFFFFFF"
-            ya = f"'{y:.0f}+18*max(0,1-t/0.22)'" if anim else f"{y:.0f}"
-            al = ":alpha='min(1,t/0.18)'" if anim else ""
-            parts.append(f"drawtext=fontfile='{fontfile}':text='{w}':fontsize={size}:fontcolor={colour}:borderw={bw}:"
-                         f"bordercolor=black:x={x:.0f}:y={ya}:y_align=font{al}:enable='lt(t,3)'")
+            out.append({"t": w, "x": x, "y": y, "w": font.getlength(w), "key": idx == k})
             x += font.getlength(w) + sp
             idx += 1
-    return ",".join(parts), f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"
+    return {"words": out, "size": size, "bw": bw, "anim": anim, "font": str(ff), "top": top, "block_h": block_h,
+            "cap": cap, "asc": asc, "why": f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"}
+
+
+def headline_filter(text, anchor="facecam_edge"):
+    """drawtext filters (one per word, so one word can be yellow) and the reason for the placement."""
+    import channels
+    g = headline_layout(text, anchor)
+    if not g:
+        return "null", ""
+    fontfile = channels.hook_fontfile(FONTS[font_name()][0])
+    hook_key = YELLOW.replace("#", "0x")
+    parts = []
+    for w in g["words"]:
+        colour = hook_key if w["key"] else "0xFFFFFF"
+        ya = f"'{w['y']:.0f}+18*max(0,1-t/0.22)'" if g["anim"] else f"{w['y']:.0f}"
+        al = ":alpha='min(1,t/0.18)'" if g["anim"] else ""
+        parts.append(f"drawtext=fontfile='{fontfile}':text='{w['t']}':fontsize={g['size']}:fontcolor={colour}:"
+                     f"borderw={g['bw']}:bordercolor=black:x={w['x']:.0f}:y={ya}:y_align=font{al}:enable='lt(t,3)'")
+    return ",".join(parts), g["why"]
 
 
 # ===================== hooks =====================

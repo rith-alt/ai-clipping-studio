@@ -797,6 +797,27 @@ def save_edits(cid):
     return ok(job_id=jid, replaced=replaced)
 
 
+@app.post("/api/clips/<int:cid>/edits/preview")
+def preview_edits(cid):
+    """Editor: the hook + caption lines for this state, placed by the render's own code (no video is made)."""
+    import editpreview
+    c, _ = clip_or_404(cid)
+    return ok(**editpreview.preview(c, body().get("state")))
+
+
+@app.get("/edpreview/<key>/<part>.png")
+def preview_png(key, part):
+    import editpreview
+    from flask import Response
+    if not key.isalnum() or len(key) > 32:
+        abort(404)
+    png = editpreview.hook_png(key) if part == "hook" else \
+        editpreview.caption_png(key, int(part)) if part.isdigit() else None
+    if png is None:
+        abort(404)
+    return Response(png, mimetype="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @app.post("/api/clips/<int:cid>/edits/discard")
 def discard_edits(cid):
     c, _ = clip_or_404(cid)

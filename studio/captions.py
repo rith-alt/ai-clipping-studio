@@ -258,7 +258,9 @@ def caption_job(worker, jid, p):
             if src.with_suffix(".transcript.json").exists():
                 tfile = src.with_suffix(".transcript.json")
         ch_style = channels.style((store.family_root(c) or c).get("channel"), look=viral.look_of_clip(c))
-        cfg = {**store.caption_settings(), **(ch_style["captions"] if ch_style else {})}
+        cfg = {**store.caption_settings(), **(ch_style["captions"] if ch_style else {}),
+               "fx_keywords": _fx["fx_keywords"], "fx_emoji": _fx["fx_emoji"],      # were lost here before 2026-11-20
+               "fx_key_extra": sorted(viralfx.learned_key_words())}
         if ch_style and ch_style.get("look") == "viral":
             cfg["caption_engine"] = "v2"               # the Viral captions are a v2 effect
         lay_now = info.get("layout") or {}

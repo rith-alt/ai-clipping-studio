@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Clipping Studio">
 <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<link rel="icon" type="image/png" href="/static/icons/icon-192.png">
 <script src="/static/vendor/qrcode.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/signal.js" defer></script>
@@ -141,18 +142,20 @@
             <div id="edShimmer" class="shimmer" aria-hidden="true"></div>
             <video id="edVideo" preload="auto" playsinline aria-label="Clip preview"></video>
             <div id="edOv" class="ed-ov" aria-hidden="true">
-              <div id="edHookOv" class="ov-hook hidden"><span></span></div>
-              <div id="edCapOv" class="ov-cap"></div>
-              <div id="edFxOv" class="ov-notes"></div>
+              <div id="edHookCover" class="ov-cover hidden"></div>
+              <img id="edHookImg" class="ov-img hidden" alt="">
+              <img id="edCapImg" class="ov-img hidden" alt="">
             </div>
           </div>
           <div class="ed-ctrls">
             <button id="edPlay" class="iconbtn" type="button" aria-label="Play (Space)" title="Play / pause (Space)"></button>
             <span class="tc"><b id="edTime">00:00.00</b> / <span id="edDur">00:00.00</span></span>
+            <span id="edLoad" class="ed-load hidden" role="status" title="Loading the video">Loading</span>
             <span class="sp"></span>
             <span class="tc">In <b id="edIn">00:00.00</b></span><span class="tc">Out <b id="edOut">00:00.00</b></span>
             <span class="tc">Length <b id="edLen">0.0 s</b></span>
           </div>
+          <div id="edNotes" class="ed-notes" aria-live="polite"></div>
           <div class="ed-savebar">
             <span id="edDirty" class="ed-dirty hidden" title="Your changes show in the preview. They are kept, but no new video is made until you Save.">Unsaved changes</span>
             <span id="edJob" class="ed-job hidden" role="status"></span>

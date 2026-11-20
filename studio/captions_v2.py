@@ -205,8 +205,9 @@ def font_for_text(text, family):
     return (SCRIPT_FONTS[sc], sc) if sc in SCRIPT_FONTS and FONT_FILES[SCRIPT_FONTS[sc]].exists() else (family, sc)
 
 
-def make_ass(words, cfg, effect="pop"):
-    """ASS subtitles for the 1080x1920 clip. cfg: caption_font/size/colour/highlight/outline/words."""
+def make_ass(words, cfg, effect="pop", events=None):
+    """ASS subtitles for the 1080x1920 clip. cfg: caption_font/size/colour/highlight/outline/words.
+    events: a list to receive the same lines as data (the editor's live preview draws them; editsave.py)."""
     effect = effect if effect in EFFECTS else "pop"
     family, script = font_for_text(" ".join(w["w"] for w in words), cfg.get("caption_font") or "Arial")
     size = round(int(cfg.get("caption_size") or 78) * visual_scale(family))
@@ -280,25 +281,37 @@ def make_ass(words, cfg, effect="pop"):
             b = g[i + 1]["a"] if i + 1 < len(g) else g_end
             if b - a < 0.04:
                 continue
-            parts = []
+            parts, ep = [], []
             for j, x in enumerate(g):
                 t = esc(x["w"].upper() if upper else x["w"])
                 is_key = kw_on and viralfx.key_word(x["w"], kx)
-                if emo_on and is_key and viralfx.emoji_for(x["w"]):
-                    t += f"{{\\fnSegoe UI Emoji}} {viralfx.emoji_for(x['w'])}"
+                emo = viralfx.emoji_for(x["w"]) if emo_on and is_key else None
+                if emo:
+                    t += f"{{\\fnSegoe UI Emoji}} {emo}"
+                word = esc(x["w"].upper() if upper else x["w"])
                 if j == i:
                     big = "\\fscx122\\fscy122" if is_key and not squeeze else ""
                     parts.append(f"{(squeeze or active)[:-1] + big + '}' if big else (squeeze or active)}{t}{{\\r}}")
+                    ep.append({"t": word, "emoji": emo, "kind": "active", "scale": (pct / 100 if squeeze else 1.22 if big else 1.0)})
                 elif is_key:
                     parts.append(f"{key_in}{t}{{\\r}}")
+                    ep.append({"t": word, "emoji": emo, "kind": "key", "scale": 1.14})
                 elif effect == "reveal" and j > i:
                     parts.append(f"{{\\alpha&HFF&}}{t}{{\\r}}")
+                    ep.append({"t": word, "emoji": emo, "kind": "hidden", "scale": 1.0})
                 else:
                     parts.append(t)
+                    ep.append({"t": word, "emoji": emo, "kind": "plain", "scale": 1.0})
             lines.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos(540,{y})}}" + " ".join(parts))
+            if events is not None:
+                events.append({"a": round(a, 3), "b": round(b, 3), "y": y, "parts": ep})
     info = {"engine": "v2", "effect": effect, "font": family, "script": script, "size": size,
             "size_scale": round(visual_scale(family), 2), "measured": fits is not None,
             "blocks": len(groups), "position_y": y}
+    if events is not None:                       # what the preview needs to draw the lines like libass does
+        info["draw"] = {"family": family, "size": size, "outline": outline, "shadow": shadow, "text": dim(text_c, base_op),
+                        "hi": hi, "edge": edge_c, "on_box": on_box, "effect": effect, "viral": viral,
+                        "box_pad": max(6, round(size * 0.14))}
     return head + "\n".join(lines) + "\n", info
 
 

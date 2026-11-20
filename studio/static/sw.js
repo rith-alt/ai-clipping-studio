@@ -1,6 +1,6 @@
 // Clipping Studio app shell: only the page itself, its script, styles, fonts and icons are cached, so the app opens
 // fast. Clips, thumbnails, downloads and every /api answer are NEVER cached (they always come from the PC).
-const SHELL = "cs-shell-v2";
+const SHELL = "cs-shell-v3";
 const FILES = ["/", "/static/app.js", "/static/signal.js", "/static/style.css", "/static/fonts/Inter-Variable.ttf", "/static/icons/icon-192.png", "/static/vendor/qrcode.js"];
 const PRIVATE = /^\/(api|media|download|thumb|cardthumb)\b/;
 self.addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
