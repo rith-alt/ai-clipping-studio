@@ -1178,3 +1178,25 @@ input[data-wem="5"] { width: 5em; } input[data-wem="6"] { width: 6em; } input[da
 .thumbbox { position: relative; }
 /* a zoomed timeline must scroll inside its box, never widen the editor */
 .editor { grid-template-columns: minmax(0, 1fr) 6px var(--insp-w); } .ed-main, .timeline, .tl-scroll { min-width: 0; }
+
+/* ---- Clip player + live Library (2026-11-20) ---- */
+.hoverprev { pointer-events: none; }                      /* the silent preview never swallows the click */
+.clip .thumbbtn .playicon { z-index: 3; }
+.clip .thumbbtn { cursor: pointer; }
+.clip .thumbbtn .playhint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 3; white-space: nowrap;
+  font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: rgb(9 11 14 / .75); color: #fff;
+  opacity: 0; transition: opacity var(--t-micro, 120ms); pointer-events: none; }
+.clip .thumbbtn:hover .playhint, .clip .thumbbtn:focus-visible .playhint { opacity: 1; }
+.clip.noanim { animation: none !important; }
+.clip.refreshed { animation: refreshed 1.4s var(--ease-out, ease-out) 1 !important; }
+@keyframes refreshed { 0% { box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / .9); } 100% { box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0); } }
+.playercard { width: min(92vw, 520px); }
+.playercard video { display: block; width: 100%; max-height: 74vh; background: #000; border-radius: var(--r-ctl, 8px); margin: 8px 0; }
+.rvplayer { position: relative; }
+.rvplayer video { cursor: pointer; }
+.rvplayer .bigplay { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 64px; height: 64px; border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / .25); background: rgb(9 11 14 / .7); color: #fff; font-size: 24px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; }
+.rvplayer .bigplay:hover, .rvplayer .bigplay:focus-visible { background: var(--gold); color: var(--on-accent); }
+.rvplayer .bigplay.hidden { display: none; }
+#vidSuggest { display: block; margin-top: 4px; }

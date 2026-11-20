@@ -411,8 +411,9 @@ $$(".gallerybar .chip").forEach((b) => (b.onclick = () => {
   libFilter = b.dataset.f; $$(".gallerybar .chip").forEach((x) => x.classList.toggle("on", x === b)); renderLibrary();
 }));
 $("#libSearch").addEventListener("input", () => { clearTimeout(timers.libq); timers.libq = setTimeout(renderLibrary, 180); });
-function wireGallery() {
-  $$("#libGrid .clip").forEach((card) => {
+function stopHover(ph) { ph.querySelectorAll("video.hoverprev").forEach((v) => { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }); }
+function wireGalleryCard(card) {
+  {
     const id = Number(card.dataset.id), ph = card.querySelector(".thumbbox");
     const star = document.createElement("button");
     star.type = "button"; star.className = "star" + (favs.has(id) ? " on" : "");
@@ -427,7 +428,7 @@ function wireGallery() {
     ph.appendChild(star);
     let hv = null;                                     // hover-to-preview: a silent loop after a short pause
     ph.addEventListener("mouseenter", () => {
-      if (ph.querySelector("video[controls]")) return;
+      if (!ph.querySelector(".play")) return;
       hv = setTimeout(() => {
         const v = document.createElement("video");
         v.muted = true; v.loop = true; v.playsInline = true; v.preload = "auto"; v.className = "hoverprev"; v.src = `/media/${ph.dataset.id}#t=1`;
@@ -435,14 +436,14 @@ function wireGallery() {
         ph.appendChild(v); v.play().catch(() => {});
       }, 280);
     });
-    ph.addEventListener("mouseleave", () => { clearTimeout(hv); ph.querySelectorAll("video.hoverprev").forEach((v) => { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); }); });
+    ph.addEventListener("mouseleave", () => { clearTimeout(hv); stopHover(ph); });
     card.addEventListener("click", (e) => {
       if (e.target.closest("button, a, input, select, textarea, details, video, label")) return;
       selClip = selClip === id ? null : id;
       $$("#libGrid .clip").forEach((x) => x.classList.toggle("selected", Number(x.dataset.id) === selClip));
     });
     if (selClip === id) card.classList.add("selected");
-  });
+  }
 }
 
 // ---------- clip editor: non-destructive (2026-11-20) ----------
@@ -1605,17 +1606,45 @@ async function loadVodPage() {
   else { const first = [...$("#vodStreamer").options].find((o) => !o.disabled); if (first) $("#vodStreamer").value = first.value; }
   for (const [id, k] of [["#sTop", "top"], ["#sBefore", "before"], ["#sAfter", "after"], ["#sGap", "gap"]]) if (!$(id).value) $(id).value = d.settings[k];
   const pv = $("#vidStreamer").value;
-  $("#vidStreamer").innerHTML = s.streamers.filter((x) => x.username && !x.archived).map((x) =>
+  $("#vidStreamer").innerHTML = '<option value="">Pick a creator</option>' + s.streamers.filter((x) => x.username && !x.archived).map((x) =>
     `<option value="${esc(x.username)}" ${x.permission ? "" : "disabled"}>${esc(x.display_name || x.username)} (${esc(x.platform || "twitch")})${x.permission ? "" : " - permission not confirmed"}</option>`).join("");
-  if (pv) $("#vidStreamer").value = pv;
+  $("#vidStreamer").value = pv && [...$("#vidStreamer").options].some((o) => o.value === pv && !o.disabled) ? pv : "";
+  vidKindUi();
   window._sessions = ss.sessions;
   $("#sessionPick").innerHTML = ss.sessions.map((x) => `<option value="${x.id}">${esc(x.streamer)} · VOD ${esc(x.vod)} · ${new Date(x.created * 1000).toLocaleString()}</option>`).join("") || '<option value="">none yet</option>';
   if (currentSession && ss.sessions.some((x) => x.id === currentSession)) $("#sessionPick").value = currentSession;
   showSession(Number($("#sessionPick").value) || null);
   renderVodJob();
 }
+const VID_SRC = {
+  file: ["Video file on this PC (full path)", "C:\\Videos\\creator.mp4"],
+  youtube: ["YouTube video link", "https://www.youtube.com/watch?v=..."],
+  ytlive: ["YouTube live link", "https://www.youtube.com/live/..."],
+};
+function vidKindUi() {
+  const k = $("#vidKind").value, [label, ph] = VID_SRC[k] || VID_SRC.file;
+  $("#vidSrcLabel").textContent = label; $("#vidSource").placeholder = ph;
+  $("#vidMinBox").classList.toggle("hidden", k !== "ytlive");     // only a live stream needs "how long"
+}
+$("#vidKind").onchange = () => { vidKindUi(); vidSuggest(); };
+$("#vidWhy").onclick = () => { const t = $("#vidWhyText"); t.classList.toggle("hidden"); $("#vidWhy").setAttribute("aria-expanded", String(!t.classList.contains("hidden"))); };
+async function vidSuggest() {
+  const src = $("#vidSource").value.trim(), out = $("#vidSuggest");
+  out.innerHTML = "";
+  if (!src) return;
+  const d = await api(`/api/video/suggest?source=${encodeURIComponent(src)}`).catch(() => null);
+  if (!d || !d.streamer || $("#vidSource").value.trim() !== src) return;
+  const sel = $("#vidStreamer"), opt = [...sel.options].find((o) => o.value === d.streamer && !o.disabled);
+  if (!opt) return;
+  if (!sel.value) { sel.value = d.streamer; out.textContent = `Picked ${opt.textContent} (${d.why}). Change it if that is wrong.`; return; }
+  if (sel.value === d.streamer) return;
+  out.innerHTML = `Maybe ${esc(opt.textContent)}? (${esc(d.why)}) <button class="linkbtn" type="button" id="vidUseSug">Use</button>`;
+  $("#vidUseSug").onclick = () => { sel.value = d.streamer; out.textContent = ""; };
+}
+$("#vidSource").addEventListener("input", () => { clearTimeout(timers.vidsug); timers.vidsug = setTimeout(vidSuggest, 450); });
 $("#vidGo").onclick = async () => {
   const m = $("#vidMsg");
+  if (!$("#vidStreamer").value) { m.className = "msg err"; m.textContent = "Pick a creator first (only creators who gave you permission)."; return; }
   try {
     const d = await api("/api/video", { method: "POST", body: { streamer: $("#vidStreamer").value, kind: $("#vidKind").value,
       source: $("#vidSource").value, top: $("#vidTop").value, minutes: $("#vidMin").value } });
@@ -1731,7 +1760,7 @@ $("#oldPause").onclick = async () => {
 };
 
 // ---------- queue polling ----------
-let lastEditKey = "";
+let lastEditKey = "", lastRev = null;
 async function pollJobs() {
   clearTimeout(timers.jobs);
   if (!CSRF) return;
@@ -1750,7 +1779,10 @@ async function pollJobs() {
     $("#qcancel").onclick = run ? () => cancelJob(run.id) : null;
     const now = d.jobs.find((x) => x.id === watchJob);
     const eKey = d.jobs.filter((x) => x.kind === "edit_save" && ["queued", "running"].includes(x.status)).map((x) => `${x.id}:${x.status}:${editPct(x)}`).join(",");
-    if (eKey !== lastEditKey) { const had = lastEditKey; lastEditKey = eKey; if ((had || eKey) && page === "library") loadLibrary(); }   // editor Save ring on the card
+    let libDue = false;
+    if (eKey !== lastEditKey) { const had = lastEditKey; lastEditKey = eKey; if (had || eKey) libDue = true; }   // editor Save ring on the card
+    if (d.rev != null && d.rev !== lastRev) { if (lastRev !== null) libDue = true; lastRev = d.rev; }   // something changed anywhere
+    if (page === "library") { if (libDue) refreshLibraryLive(); else if (libPending) renderLibrary(); }
     if (page === "vod") renderVodJob();
     if (before && now && before.status !== now.status && now.status === "done") {
       if (now.result.session_id) { currentSession = now.result.session_id; if (page === "vod") loadVodPage(); }
@@ -1786,45 +1818,114 @@ function renderLibrary() {
   if ($("#libSort").value === "score") {           // best post-worthy score first; not scored yet at the end
     list.sort((a, b) => (b.pw_score ?? -1) - (a.pw_score ?? -1) || b.id - a.id);
   }
-  $("#libGrid").innerHTML = list.length ? list.map(clipCard).join("")
-    : `<div class="empty">${emptyArt(libFilter === "fav" ? "star" : "film")}<p>${libClips.length ? (libFilter === "fav" ? "No favourites yet. Press the ★ on a clip to keep it here." : onlyAp ? "No clips are ticked “Ready to post” yet." : "No clips need review right now.") : "No clips yet."}</p>
+  if (list.length) libGridUpdate(list);
+  else { libHtml.clear(); $("#libGrid").innerHTML = `<div class="empty">${emptyArt(libFilter === "fav" ? "star" : "film")}<p>${libClips.length ? (libFilter === "fav" ? "No favourites yet. Press the ★ on a clip to keep it here." : onlyAp ? "No clips are ticked “Ready to post” yet." : "No clips need review right now.") : "No clips yet."}</p>
        <p class="muted">${libClips.length ? "Untick the filters above to see all clips." : "Add a streamer and turn on Live clipping, or clip a video yourself."}</p>
        ${libClips.length ? "" : '<button class="btn primary" type="button" data-go="vod">Clip a video</button>'}</div>`;
-  $$("#libGrid [data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
-  $$(".clip .play").forEach((b) => (b.onclick = () => {
-    const ph = b.closest(".ph"), v = document.createElement("video");     // pressing the thumbnail plays the clip
-    v.controls = true; v.autoplay = true; v.preload = "metadata"; v.src = `/media/${ph.dataset.id}`; ph.replaceChildren(v);
-  }));
-  $$(".clip .showorig").forEach((t) => (t.onchange = () => {
-    const ph = t.closest(".clip").querySelector(".ph");
-    ph.dataset.id = t.checked ? ph.dataset.orig : ph.dataset.cap;
-    const v = ph.querySelector("video");
-    if (v) { v.src = `/media/${ph.dataset.id}`; v.play().catch(() => {}); }
-    const lab = t.closest(".clip").querySelector(".showing");
-    if (lab) lab.textContent = t.checked ? "Showing: the original (no captions)." : "Showing: the version with captions.";
-  }));
-  $$(".clip .reveal").forEach((b) => (b.onclick = () => api(`/api/clips/${b.closest(".clip").querySelector(".ph").dataset.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true))));
-  $$(".clip .del").forEach((b) => (b.onclick = async () => {
-    const card = b.closest(".clip"), ph = card.querySelector(".ph"), id = ph.dataset.id;
+    $$("#libGrid [data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go))); }
+  pollCardThumbs();
+}
+// Live Library (2026-11-20): only cards whose content changed are rebuilt; the others stay as they are (an open
+// "More details", a title being typed, the player). A card being used is updated as soon as it is free again.
+let libHtml = new Map(), libPending = false;
+function cardBusy(el) {
+  const a = document.activeElement;
+  return !!(a && el.contains(a) && ["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName));
+}
+function libGridUpdate(list) {
+  const grid = $("#libGrid"), html = list.map(clipCard);
+  const old = new Map($$("#libGrid > .clip").map((el) => [el.dataset.id, el]));
+  const fresh = !old.size, out = [];
+  libPending = false;
+  list.forEach((c, i) => {
+    const id = String(c.id), h = html[i], el = old.get(id);
+    if (el && libHtml.get(id) === h) { out.push(el); return; }
+    if (el && cardBusy(el)) { libPending = true; out.push(el); return; }
+    const t = document.createElement("template"); t.innerHTML = h.trim();
+    const n = t.content.firstElementChild;
+    if (el) {                                         // keep which boxes were open
+      const was = $$("details", el).map((d) => d.open), now = $$("details", n);
+      if (was.length === now.length) now.forEach((d, k) => (d.open = was[k]));
+      n.classList.add("refreshed", "noanim");
+    } else if (!fresh) n.classList.add("noanim");
+    n.style.setProperty("--i", Math.min(i, 12));
+    libHtml.set(id, h); wireCard(n); out.push(n);
+  });
+  grid.replaceChildren(...out);
+  for (const id of [...libHtml.keys()]) if (!list.some((c) => String(c.id) === id)) libHtml.delete(id);
+}
+function wireCard(card) {
+  const ph = card.querySelector(".ph");
+  card.querySelector(".play")?.addEventListener("click", (e) => {      // click = the real player, with sound
+    e.stopPropagation(); stopHover(ph); openPlayer(ph.dataset.id, card.querySelector(".cardtitle")?.textContent || "");
+  });
+  const so = card.querySelector(".showorig");
+  if (so) so.onchange = () => {
+    ph.dataset.id = so.checked ? ph.dataset.orig : ph.dataset.cap;
+    const lab = card.querySelector(".showing");
+    if (lab) lab.textContent = so.checked ? "Showing: the original (no captions). Click the picture to play it." : "Showing: the version with captions.";
+  };
+  card.querySelector(".reveal")?.addEventListener("click", () => api(`/api/clips/${ph.dataset.id}/reveal`, { method: "POST" }).catch((e) => toast(e.message, true)));
+  card.querySelector(".del")?.addEventListener("click", async () => {
+    const id = ph.dataset.id;
     const which = ph.dataset.cap ? (id === ph.dataset.cap ? "the CAPTIONED copy shown here" : "the ORIGINAL (no captions) shown here") : "this clip";
     if (!(await confirmBox(`Delete ${which} and its info file from your disk?${ph.dataset.cap ? " The other version stays." : ""} This cannot be undone.`))) return;
-    const v = card.querySelector("video");
-    if (v) { v.pause(); v.removeAttribute("src"); v.load(); await new Promise((r) => setTimeout(r, 400)); }
+    if ($("#plVideo").dataset.id === id) closePlayer();
     try { await api(`/api/clips/${id}`, { method: "DELETE" }); toast("Deleted."); loadLibrary(); }
     catch (err) { toast(err.message, true); }
-  }));
-  pollCardThumbs();
-  $$(".clip .metaform").forEach((f) => f.addEventListener("submit", saveMeta));
-  $$(".clip .postit, .clip .skipit").forEach((b) => (b.onclick = () => {
-    const card = b.closest(".clip"), id = Number(card.dataset.id), act = b.classList.contains("postit") ? "post" : "skip";
+  });
+  card.querySelector(".metaform")?.addEventListener("submit", saveMeta);
+  $$(".postit, .skipit", card).forEach((b) => (b.onclick = () => {
+    const id = Number(card.dataset.id), act = b.classList.contains("postit") ? "post" : "skip";
     decide(id, act, () => { card.classList.add("decided"); card.querySelector(".mainacts").innerHTML = `<span class="tag state-${act === "post" ? "line" : "skipped"}">${act === "post" ? "In posting line" : "Skipped"}</span>`; },
       () => renderLibrary());
   }));
-  $$(".clip .unlinebtn").forEach((b) => (b.onclick = () => unline(Number(b.closest(".clip").dataset.id))));
-  $$(".clip .editbtn").forEach((b) => (b.onclick = () => openEditor(Number(b.closest(".clip").dataset.id))));
-  $$(".clip").forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
-  wireGallery();
+  card.querySelector(".unlinebtn")?.addEventListener("click", () => unline(Number(card.dataset.id)));
+  card.querySelector(".editbtn")?.addEventListener("click", () => openEditor(Number(card.dataset.id)));
+  wireGalleryCard(card);
 }
+let libLoading = false, libAgain = false;
+async function refreshLibraryLive() {                 // "something changed" signal from the studio
+  if (libLoading) { libAgain = true; return; }
+  libLoading = true;
+  try { await loadLibrary(); } finally { libLoading = false; }
+  if (libAgain) { libAgain = false; refreshLibraryLive(); }
+}
+
+// ---------- clip player: click a clip = sound + normal controls (Space, arrows, M, F, Esc) ----------
+function openPlayer(id, title) {
+  const m = $("#playerModal"), v = $("#plVideo");
+  $("#plTitle").textContent = title || "Clip";
+  v.dataset.id = id; v.src = `/media/${id}`; v.muted = false;
+  const vol = Number(localStorage.getItem("plVol")); v.volume = vol > 0 && vol <= 1 ? vol : 1;
+  m.classList.remove("hidden"); v.focus({ preventScroll: true });
+  v.play().catch(() => {});
+}
+function closePlayer() {
+  const v = $("#plVideo");
+  v.pause(); v.removeAttribute("src"); v.dataset.id = ""; v.load();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $("#playerModal").classList.add("hidden");
+  if (libPending && page === "library") renderLibrary();
+}
+function playerKeys(e, v) {                           // shared by the player window and the Review page
+  const k = e.key.toLowerCase();
+  if (e.key === " " || k === "k") v.paused ? v.play().catch(() => {}) : v.pause();
+  else if (e.key === "ArrowRight") v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
+  else if (e.key === "ArrowLeft") v.currentTime = Math.max(0, v.currentTime - 5);
+  else if (k === "m") v.muted = !v.muted;
+  else if (k === "f") { document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : v.requestFullscreen().catch(() => {}); }
+  else return false;
+  e.preventDefault(); e.stopPropagation(); return true;
+}
+$("#plClose").onclick = closePlayer;
+$("#playerModal").addEventListener("click", (e) => { if (e.target.id === "playerModal") closePlayer(); });
+$("#plVideo").addEventListener("volumechange", (e) => { if (!e.target.muted) localStorage.setItem("plVol", String(e.target.volume)); });
+document.addEventListener("keydown", (e) => {
+  if ($("#playerModal").classList.contains("hidden") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "Escape") { if (document.fullscreenElement) return; e.preventDefault(); e.stopImmediatePropagation(); closePlayer(); return; }
+  if (playerKeys(e, $("#plVideo"))) e.stopImmediatePropagation();
+}, true);
 // Card thumbnails are made in the background (one at a time, when RAM is free); swap them in when ready.
 function pollCardThumbs() {
   clearTimeout(timers.thumbs);
@@ -1842,7 +1943,7 @@ function pollCardThumbs() {
   }, 8000);
 }
 function cardImg(id, v) {
-  return `<img src="/cardthumb/${id}?v=${v}" loading="lazy" decoding="async" width="216" height="384" alt="clip thumbnail"><span class="playicon">&#9654;</span>`;
+  return `<img src="/cardthumb/${id}?v=${v}" loading="lazy" decoding="async" width="216" height="384" alt="clip thumbnail"><span class="playicon">&#9654;</span><span class="playhint">Click to play with sound</span>`;
 }
 $("#libOnlyReview").onchange = renderLibrary;
 $("#libOnlyApproved").onchange = renderLibrary;
@@ -1964,7 +2065,7 @@ async function showReview() {
   packCache[id] = d;
   let c = libClips.find((x) => x.id === id) || {};
   if (c.merged_into) c = libClips.find((x) => x.id === c.merged_into) || c;   // the moment's one card (best copy)
-  box.innerHTML = `<div class="rvgrid"><video controls preload="metadata" src="/media/${d.best_id}"></video>
+  box.innerHTML = `<div class="rvgrid"><div class="rvplayer"><video controls preload="metadata" src="/media/${d.best_id}"></video><button class="bigplay" type="button" aria-label="Play with sound" title="Play with sound (Space)">&#9654;</button></div>
     <div><h2>${esc(c.display || c.streamer || "")}${c.game ? " · " + esc(c.game) : ""}</h2>
       <label>Title <input id="rvTitle" maxlength="100" value="${esc(c.title || d.texts.title)}"></label>
       <div class="row tight"><button id="rvSaveT" class="btn small" type="button">Save title</button>
@@ -1977,6 +2078,10 @@ async function showReview() {
         <button id="rvEdit" class="btn ghost" type="button">Edit</button><button id="rvP" class="btn ghost" type="button">&larr; Previous</button><button id="rvN" class="btn ghost" type="button">Next &rarr;</button></div>
     </div></div>
     <details class="small" open><summary>Post pack</summary>${packHtml(d)}</details>`;
+  const rvV = box.querySelector(".rvplayer video"), rvB = box.querySelector(".bigplay");
+  const rvSync = () => rvB.classList.toggle("hidden", !rvV.paused);
+  rvV.addEventListener("play", rvSync); rvV.addEventListener("pause", rvSync); rvV.addEventListener("ended", rvSync);
+  rvB.onclick = () => { rvV.muted = false; rvV.play().catch(() => {}); };
   $("#rvA").onclick = () => rvAct("post"); $("#rvR").onclick = () => rvAct("skip");
   $("#rvN").onclick = () => rvMove(1); $("#rvP").onclick = () => rvMove(-1);
   $("#rvEdit").onclick = () => openEditor(id);
@@ -2000,6 +2105,9 @@ $("#rvReload").onclick = loadReview;
 document.addEventListener("keydown", (ev) => {
   if (page !== "review" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { if (ev.key === "Escape") document.activeElement.blur(); return; }
+  if (!$("#playerModal").classList.contains("hidden")) return;
+  const rvV = $("#rvBox .rvplayer video");
+  if (rvV && (ev.key === " " || ["m", "f", "k"].includes(ev.key.toLowerCase()))) { playerKeys(ev, rvV); return; }
   const k = ev.key.toLowerCase();
   if (k === "p") rvAct("post"); else if (k === "s") rvAct("skip");
   else if (ev.key === "ArrowRight") rvMove(1); else if (ev.key === "ArrowLeft") rvMove(-1);
@@ -2088,8 +2196,8 @@ function clipCard(c) {
     : c.caption_job ? '<span class="tag review capbadge">Captioning&hellip;</span>' : '<span class="tag capbadge">Original</span>';
   const showId = c.cap ? c.cap.id : c.id, playable = c.exists || !!c.cap;
   const thumb = !playable ? '<span class="err small">File missing</span>'
-    : c.thumb ? `<button class="play thumbbtn" type="button" title="Play">${cardImg(c.thumb_id ?? c.id, c.thumb)}</button>`
-    : `<button class="play thumbbtn pending" type="button" data-tid="${c.thumb_id ?? c.id}" title="Play"><span class="small muted">Making thumbnail&hellip;</span><span class="playicon">&#9654;</span></button>`;
+    : c.thumb ? `<button class="play thumbbtn" type="button" title="Play with sound" aria-label="Play with sound">${cardImg(c.thumb_id ?? c.id, c.thumb)}</button>`
+    : `<button class="play thumbbtn pending" type="button" data-tid="${c.thumb_id ?? c.id}" title="Play with sound" aria-label="Play with sound"><span class="small muted">Making thumbnail&hellip;</span><span class="playicon">&#9654;</span></button>`;
   const tr = c.transcript ? `<details class="tr"><summary>Captions text (${c.transcript.split(/\s+/).length} words, automatic)</summary><p>${esc(c.transcript)}</p></details>`
     : `<p class="muted small">No captions text yet${c.caption_job ? " (captions are being made)" : ""}.</p>`;
   const when = c.kind === "live" ? esc((c.event_time || "").replace("T", " ")) : `past stream ${esc(c.vod)} at ${hms(c.moment)}`;

@@ -54,6 +54,37 @@ LIMITS = {"top": (1, 20), "before": (0, 120), "after": (1, 120), "gap": (10, 360
 _lock = threading.Lock()
 
 
+CHANGE_DDL = """
+CREATE TABLE IF NOT EXISTS change_rev (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO change_rev (id, rev) VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS clips_rev_i AFTER INSERT ON clips BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS clips_rev_u AFTER UPDATE ON clips BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS clips_rev_d AFTER DELETE ON clips BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+CREATE TRIGGER IF NOT EXISTS jobs_rev_u AFTER UPDATE OF status ON jobs
+  WHEN NEW.status IS NOT OLD.status AND NEW.status IN ('done', 'failed', 'cancelled')
+  BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+"""
+
+
+def change_rev():
+    """The "something changed" number (goes up after every change that can show on a Library card)."""
+    try:
+        with connect() as con:
+            r = con.execute("SELECT rev FROM change_rev WHERE id = 1").fetchone()
+            return int(r[0]) if r else 0
+    except sqlite3.Error:
+        return 0
+
+
+def bump_rev():
+    """For changes that only touch a clip's info file (title, hooks, post pack...)."""
+    try:
+        with connect() as con:
+            con.execute("UPDATE change_rev SET rev = rev + 1 WHERE id = 1")
+    except sqlite3.Error:
+        pass
+
+
 def connect():
     con = sqlite3.connect(DB_PATH, timeout=10)
     con.row_factory = sqlite3.Row
@@ -127,6 +158,9 @@ def init():
                             list(enumerate(DEFAULT_STREAMERS, start=1)))
         for k, v in DEFAULT_SETTINGS.items():
             con.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (k, json.dumps(v)))
+        # ---- "something changed" counter (2026-11-20): the Library refreshes its cards when it goes up. Any change to
+        # a clip row (new copy, review, title, score, delete) or a job that finished bumps it, whoever made the change.
+        con.executescript(CHANGE_DDL)
         # Recordings folder (2026-11-20): new installs use %USERPROFILE%\ClipStudio\recordings (the Videos folder can be
         # synced by OneDrive). An install that already recorded into the old default (Videos\ClipStudio\recordings)
         # keeps it: nothing is moved.

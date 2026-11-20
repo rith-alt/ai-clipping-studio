@@ -191,8 +191,15 @@ def check_same_origin():
         abort(403)
 
 
+CHANGE_PREFIXES = ("/api/clips", "/api/review", "/api/social", "/api/channels", "/api/jobs", "/api/favs", "/api/posting")
+CHANGE_SKIP = ("/edits/preview", "/api/social/instagram/check", "/api/social/oauth", "/api/social/connect")
+
+
 @app.after_request
 def headers(resp):
+    if (request.method in ("POST", "PUT", "DELETE") and resp.status_code < 400 and request.path.startswith(CHANGE_PREFIXES)
+            and not any(x in request.path for x in CHANGE_SKIP)):
+        store.bump_rev()                       # the Library refreshes the changed cards (no reload needed)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; media-src 'self'; img-src 'self' data:; "
@@ -516,7 +523,8 @@ def get_jobs():
     js = store.recent_jobs(15)
     for j in js:
         j.pop("params", None)
-    return ok(jobs=js, current=worker.current, waiting=worker.queued_count(), lanes=worker.lane_counts())
+    return ok(jobs=js, current=worker.current, waiting=worker.queued_count(), lanes=worker.lane_counts(),
+              rev=store.change_rev())
 
 
 @app.post("/api/jobs/<int:jid>/cancel")
@@ -1086,6 +1094,12 @@ def put_wordlists():
     import wordlists
     wordlists.save(body())
     return ok()
+
+
+@app.get("/api/video/suggest")
+def video_suggest():
+    """Which creator a pasted link / file most likely belongs to (only if known; nothing is downloaded)."""
+    return ok(**sources.suggest_creator(request.args.get("source", "")))
 
 
 @app.post("/api/video")

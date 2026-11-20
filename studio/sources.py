@@ -35,6 +35,52 @@ LAUGH_RE = re.compile(r"\b(haha+|lol|lmao|laugh\w*|funny)\b", re.I)
 HYPE_RE = re.compile(r"\b(no way|oh my god|what|insane|crazy|let'?s go|wow|bro)\b", re.I)
 
 
+def suggest_creator(src):
+    """Best guess of the creator for a pasted link / file, only from what the studio already knows (nothing is
+    downloaded): the channel in the link, the same video clipped before, or the creator's name in the file name."""
+    src = str(src or "").strip().strip('"')
+    out = {"streamer": "", "why": ""}
+    if not src:
+        return out
+    rows = [r for r in store.all_streamers() if r.get("username") and not r.get("archived")]
+    low = src.lower()
+
+    def key(r):
+        return r["username"].lower().lstrip("@").removeprefix("yt-")
+
+    h = re.search(r"youtube\.com/(@[A-Za-z0-9._-]+)", src)
+    c = re.search(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{20,})", src)
+    for r in rows:
+        u, known = r["username"].lower(), (r.get("source") or "").lower()
+        if h and (u == h.group(1).lower() or h.group(1).lower() in known):
+            return {"streamer": r["username"], "why": "the channel in the link"}
+        if c and (u == "yt-" + c.group(1).lower() or c.group(1).lower() in known):
+            return {"streamer": r["username"], "why": "the channel in the link"}
+    v = re.search(r"(?:[?&]v=|youtu\.be/|/live/|/shorts/)([A-Za-z0-9_-]{11})", src)
+    if v:
+        with store.connect() as con:
+            for (params,) in con.execute("SELECT params FROM jobs WHERE kind='clip_video' AND params LIKE ? "
+                                         "ORDER BY id DESC LIMIT 5", (f"%{v.group(1)}%",)):
+                try:
+                    name = json.loads(params or "{}").get("streamer", "")
+                except ValueError:
+                    continue
+                if any(r["username"] == name for r in rows):
+                    return {"streamer": name, "why": "this video was clipped for them before"}
+        return out
+    if "://" in low:
+        return out
+    stem = Path(src).stem.lower()
+    best = None
+    for r in rows:
+        for k in {key(r), (r.get("display_name") or "").lower().strip()}:
+            if len(k) >= 3 and k in stem and (best is None or len(k) > best[0]):
+                best = (len(k), r["username"])
+    if best:
+        out = {"streamer": best[1], "why": "their name is in the file name"}
+    return out
+
+
 def parse_request(d):
     name = str(d.get("streamer") or "").strip()
     s = store.streamer_by_name(name)

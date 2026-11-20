@@ -404,7 +404,7 @@
 
     <!-- Clip a VOD -->
     <section id="page-vod" class="page">
-      <div class="head"><div><h1>Clip one video</h1><p class="muted">Pick moments from one past stream or video yourself. They become tall 9:16 clips (the shape used by Shorts, TikTok and Reels).</p></div></div>
+      <div class="head"><div><h1>Clip one video</h1><p class="muted">Turn one past stream or video into short, tall clips for Shorts, TikTok and Reels. Pick where the video comes from below.</p></div></div>
       <div class="card">
         <h2>Clip a past Twitch stream</h2>
         <p class="explain">Paste the link of a finished Twitch stream. The studio finds the moments where chat went wild and lets you pick which to cut.</p>
@@ -428,22 +428,28 @@
 
       <div class="card">
         <h2>Clip a video file or a YouTube video</h2>
-        <p class="explain">For videos without Twitch chat. Moments are found from sound and picture, so check the clips a bit more.</p>
-        <p class="warn-text small">YouTube's terms limit downloading videos without permission. Only use creators who gave you
-          permission, and keep proof in their note. Safest: a video file the creator gave you. If a YouTube download is
-          blocked, the studio says so (it never gets around blocks, logins, age checks or DRM): ask for the file instead.</p>
+        <p class="explain">No chat needed: the studio finds the best moments from the sound and the picture.</p>
+        <p class="warn-text small">Only clip creators who gave you permission. <button id="vidWhy" class="linkbtn" type="button" aria-expanded="false" aria-controls="vidWhyText">Why?</button></p>
+        <p id="vidWhyText" class="muted small hidden">YouTube's terms limit downloading videos without permission. Keep proof
+          of permission in the creator's note. Safest: a video file the creator gave you. If a YouTube download is blocked,
+          the studio says so (it never gets around blocks, logins, age checks or DRM): ask for the file instead.</p>
         <details class="how"><summary>How does this work?</summary><p class="muted small">Without chat, moments are found from sound and picture only (loudness peaks, laughing/shouting,
           scene changes, then fast talking and laugh/tip words on the best candidates). This finds fewer good moments than
           chat does, so review more. One heavy job at a time; big files are read in pieces. YouTube chat is not used
           (it needs the official API with your own key).</p></details>
         <div class="row">
-          <label>Creator <select id="vidStreamer"></select></label>
-          <label>Source <select id="vidKind"><option value="file">Video file on this PC</option><option value="youtube">YouTube video link (yt-dlp)</option><option value="ytlive">YouTube live link (record, then clip)</option></select></label>
-          <label class="grow">Path or link <input id="vidSource" placeholder="C:\Videos\creator.mp4  or  https://www.youtube.com/watch?v=..."></label>
-          <label>Clips <input id="vidTop" type="number" min="1" max="20" value="5" data-wem="5"></label>
-          <label>Live minutes <input id="vidMin" type="number" min="5" max="480" value="60" data-wem="6"></label>
-          <button id="vidGo" class="btn" type="button">Start</button>
+          <label>Source <select id="vidKind"><option value="file">Video file on this PC</option><option value="youtube">YouTube video link</option><option value="ytlive">YouTube live link (record, then clip)</option></select></label>
+          <label class="grow"><span id="vidSrcLabel">Video file on this PC (full path)</span> <input id="vidSource" autocomplete="off" placeholder="C:\Videos\creator.mp4"></label>
         </div>
+        <div class="row">
+          <label class="grow">Creator <select id="vidStreamer"><option value="">Pick a creator</option></select>
+            <span id="vidSuggest" class="small muted" aria-live="polite"></span></label>
+          <label>Clips <input id="vidTop" type="number" min="1" max="20" value="8" data-wem="5">
+            <span class="small muted">5-10 is plenty</span></label>
+          <label id="vidMinBox" class="hidden">Record up to (minutes) <input id="vidMin" type="number" min="5" max="480" value="60" data-wem="6">
+            <span class="small muted">How long the live stream is recorded before clipping.</span></label>
+        </div>
+        <div class="row end"><button id="vidGo" class="btn primary" type="button">Start</button></div>
         <p id="vidMsg" class="msg"></p>
       </div>
       <div id="vodJob" class="card hidden"></div>
@@ -931,6 +937,14 @@
 </div>
 
 <!-- Social: add account wizard -->
+<div id="playerModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="plTitle">
+  <div class="modal-card card playercard">
+    <div class="row between nomargin"><h2 id="plTitle">Clip</h2><button id="plClose" class="iconbtn" type="button" aria-label="Close player">&times;</button></div>
+    <video id="plVideo" controls playsinline preload="auto"></video>
+    <p class="muted small"><kbd>Space</kbd> play / pause · <kbd>&larr;</kbd> <kbd>&rarr;</kbd> 5 seconds · <kbd>M</kbd> sound on / off · <kbd>F</kbd> full screen · <kbd>Esc</kbd> close</p>
+  </div>
+</div>
+
 <div id="shWizard" class="modal hidden" role="dialog" aria-labelledby="shwTitle">
   <div class="card modal-card wizard">
     <div class="row between nomargin"><h2 id="shwTitle">Add an account</h2><button id="shwClose" class="iconbtn" type="button" aria-label="Close">&times;</button></div>

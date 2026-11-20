@@ -62,6 +62,10 @@ def init_db():
         CREATE TABLE IF NOT EXISTS social_stats (post_id INTEGER, at REAL, views INTEGER, likes INTEGER, comments INTEGER,
             shares INTEGER, followers INTEGER);
         CREATE TABLE IF NOT EXISTS social_oauth (state TEXT PRIMARY KEY, platform TEXT, verifier TEXT, app TEXT, created REAL);
+        CREATE TRIGGER IF NOT EXISTS social_rev_i AFTER INSERT ON social_posts BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+        CREATE TRIGGER IF NOT EXISTS social_rev_u AFTER UPDATE OF status, clip_id, root_id, scheduled_at ON social_posts
+          BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
+        CREATE TRIGGER IF NOT EXISTS social_rev_d AFTER DELETE ON social_posts BEGIN UPDATE change_rev SET rev = rev + 1 WHERE id = 1; END;
         """)
 
 
