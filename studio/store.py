@@ -25,10 +25,30 @@ DATA = Path(os.environ.get("CLIPSTUDIO_DATA") or _default_data()).resolve()
 CHATS = DATA / "chats"
 DB_PATH = DATA / "studio.db"
 
+def in_onedrive(path):
+    """True if this folder is inside a OneDrive folder (OneDrive would try to upload many GB of video)."""
+    p = os.path.normcase(os.path.abspath(str(path)))
+    for v in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        od = os.environ.get(v)
+        if od:
+            od = os.path.normcase(os.path.abspath(od))
+            if p == od or p.startswith(od.rstrip("\\/") + os.sep):
+                return True
+    return False
+
+
+def _local_folder(name):
+    """Default folder for big video files on a NEW install: %USERPROFILE%/ClipStudio/<name>, never inside OneDrive
+    (if the user folder itself is synced, C:/ClipStudio/<name> is used instead)."""
+    p = Path(os.path.expandvars(r"%USERPROFILE%")) / "ClipStudio" / name
+    if in_onedrive(p):
+        p = Path(os.environ.get("SystemDrive", "C:") + "\\") / "ClipStudio" / name
+    return p
+
+
 DEFAULT_STREAMERS = []   # a new install starts with an empty list: everyone adds their own streamers
 DEFAULT_SETTINGS = {"top": 5, "before": 20, "after": 10, "gap": 90,
-                    "clips_dir": str(BASE / "clips") if (BASE / "studio_data").exists() else
-                    str(Path(os.path.expandvars(r"%USERPROFILE%\ClipStudio\clips")))}
+                    "clips_dir": str(BASE / "clips") if (BASE / "studio_data").exists() else str(_local_folder("clips"))}
 LIMITS = {"top": (1, 20), "before": (0, 120), "after": (1, 120), "gap": (10, 3600)}
 
 _lock = threading.Lock()
@@ -107,6 +127,12 @@ def init():
                             list(enumerate(DEFAULT_STREAMERS, start=1)))
         for k, v in DEFAULT_SETTINGS.items():
             con.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (k, json.dumps(v)))
+        # Recordings folder (2026-11-20): new installs use %USERPROFILE%\ClipStudio\recordings (the Videos folder can be
+        # synced by OneDrive). An install that already recorded into the old default (Videos\ClipStudio\recordings)
+        # keeps it: nothing is moved.
+        old_rec = Path(os.path.expandvars(r"%USERPROFILE%\Videos")) / "ClipStudio" / "recordings"
+        rec = old_rec if old_rec.exists() else _local_folder("recordings")
+        con.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", ("rec_dir", json.dumps(str(rec))))
 
 
 # ---------- settings ----------
@@ -622,13 +648,12 @@ def clip_by_path(path):
 
 
 # ---------- Live mode ----------
-# Recordings go to the local Videos folder by default: the clipper folder is inside OneDrive,
-# and OneDrive would try to upload many GB of recordings.
+# Recordings go to a local folder outside OneDrive by default (OneDrive would try to upload many GB of recordings).
 LIVE_DEFAULTS = {
     "live_max": 2, "live_quality": "1080p60,1080p,720p60,720p", "live_part_min": 30, "live_min_free_gb": 15,
     "live_threshold": 4.0, "live_min_msgs": 6, "live_gap": 90, "live_before": 20, "live_after": 10,  # 4.0x (was 2.0x): busy chat alone is not post-worthy
     "live_delay": 10, "live_retention_days": 0,
-    "rec_dir": str(Path(os.path.expandvars(r"%USERPROFILE%\Videos")) / "ClipStudio" / "recordings"),
+    "rec_dir": str(_local_folder("recordings")),
 }
 LIVE_LIMITS = {"live_max": (0, 1000, int),      # 0 = Unlimited (Stage 6) "live_part_min": (5, 120, int), "live_min_free_gb": (2, 2000, int),
                "live_threshold": (1.5, 20, float), "live_min_msgs": (3, 5000, int), "live_gap": (20, 3600, int),

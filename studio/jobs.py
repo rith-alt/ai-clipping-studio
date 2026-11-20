@@ -1,4 +1,5 @@
 """One-at-a-time job queue (find moments / cut clips) and the throttled LIVE checker."""
+import gc
 import json
 import os
 import queue
@@ -23,7 +24,6 @@ RETRY_KINDS = {"live_clip", "caption", "live_rehook", "cut_one", "cut_top", "fin
                "channel_remake", "facecam_auto", "facecam_check", "recut", "clip_video", "postpack", "layout_detect",
                "layout_check", "old_prep", "old_cut"}
 LIGHT_KINDS = {"postpack", "social_post"}       # small jobs (a few frames + text): run in their own lane, next to the heavy job
-LIGHT_MIN_FREE = 500e6             # the light lane only starts a job while this much RAM is free
 LOW = 5                            # priority of Auto VOD work: live and your own jobs (1) always go first
 BELOW_NORMAL = 0x00004000          # Windows "below normal" priority for clip work: the PC stays smooth,
                                    # recordings (started elsewhere, normal priority) always go first
@@ -77,6 +77,8 @@ class Worker:
         self.extra = {}              # more job kinds, added by live.py: kind -> fn(worker, jid, params)
         self.after_clip = []         # called with a clip id after every new clip is registered
         self.deferred = []           # jobs waiting for the internet to come back
+        self.meters = {}             # job id -> peak-memory meter of the running job
+        self._heavy_gate, self._light_gate = threading.Lock(), threading.Lock()
         recovery.NET.listeners.append(self._net_back)
         loadgate.start()
 
@@ -152,6 +154,7 @@ class Worker:
         for k in range(n):
             threading.Thread(target=self._loop, args=(k,), daemon=True, name=f"clip-worker-{k}").start()
         threading.Thread(target=self._loop, args=(0, True), daemon=True, name="light-worker").start()
+        threading.Thread(target=self._meter_loop, daemon=True, name="job-meter").start()
 
     def _q(self, kind):
         return self.lq if kind in LIGHT_KINDS else self.q
@@ -223,48 +226,72 @@ class Worker:
             out[f"{lane}_{'running' if j['status'] == 'running' else 'waiting'}"] += 1
         return out
 
-    def _loop(self, k=0, light=False):
-        q = self.lq if light else self.q
-        later = []                                # light jobs held back while their clip still has a heavy job
+    def _pick(self, q, light):
+        """The best job that may start now (priority order) + its speed mode, or None. Each job kind has its own memory
+        need, so a small job runs as soon as there is room for IT, even while a big one waits. The rest go back."""
+        items = [q.get()]                         # blocks until there is work
         while True:
-            if light and later and q.empty():
-                time.sleep(10)
-                for x in later:
-                    q.put(x)
-                later.clear()
-            prio, jid = q.get()
+            try:
+                items.append(q.get_nowait())
+            except queue.Empty:
+                break
+        items.sort()
+        heavy_busy = not light and any(r not in self.light_ids for r in self.running)
+        chosen, keep = None, []
+        for prio, jid in items:
             if jid in self.cancel_ids:
                 continue
             j = store.job(jid)
             if not j or j["status"] != "queued":
                 continue
-            if light and psutil.virtual_memory().available < LIGHT_MIN_FREE:
-                if j["message"] != "Waiting for free RAM (light job).":
-                    store.update_job(jid, message="Waiting for free RAM (light job).")
-                q.put((prio, jid))                # light lane: never squeeze RAM the heavy job needs
-                time.sleep(10)
+            if chosen or heavy_busy:              # only ONE heavy job (render / captions) at a time
+                keep.append((prio, jid))
                 continue
-            if light:
-                if self._family_busy(j):
-                    later.append((prio, jid))     # e.g. captions of this clip not done yet: try the next one
-                    continue
-                for x in later:
-                    q.put(x)
-                later.clear()
-            heavy_running = [r for r in self.running if r not in self.light_ids]
-            if not light and heavy_running:
-                q.put((prio, jid))                # only ONE heavy job (render / captions) at a time
-                time.sleep(3)
+            if light and self._family_busy(j):    # e.g. captions of this clip not done yet: try the next one
+                keep.append((prio, jid))
                 continue
-            if not light:
-                why = loadgate.busy_reason()      # busy PC: wait, never skip; it starts by itself later
-                if why:
-                    msg = f"Waiting: your PC is busy, {why}. Starts by itself when it is free."
-                    if j["message"] != msg:
-                        store.update_job(jid, message=msg)
-                    q.put((prio, jid))
-                    time.sleep(10)
-                    continue
+            waited = time.time() - (j.get("created") or time.time())
+            d = loadgate.decide(j["kind"], waited)
+            if not d["ok"]:                       # wait, never skip: it starts by itself later
+                msg = f"Waiting: {d['reason']}. Starts by itself when there is room" + \
+                      (" (or slowly, after 20 minutes of waiting)." if waited < loadgate.SLOW_AFTER_S else ".")
+                if j["message"] != msg:
+                    store.update_job(jid, message=msg)
+                keep.append((prio, jid))
+                continue
+            chosen = (prio, jid, j, d)
+        for x in keep:
+            q.put(x)
+        return chosen
+
+    def _meter_loop(self):
+        """Measures the peak memory of every running job (twice a second)."""
+        while True:
+            time.sleep(0.5)
+            for m in list(self.meters.values()):
+                try:
+                    m["meter"].sample()
+                except Exception:
+                    pass
+
+    def _loop(self, k=0, light=False):
+        q = self.lq if light else self.q
+        while True:
+            gate = self._light_gate if light else self._heavy_gate
+            gate.acquire()                        # pick + mark running in one step: never two heavy jobs at once
+            try:
+                got = self._pick(q, light)
+                if got and not (got[2]["kind"] in NET_KINDS and got[2]["params"].get("source") != "recording"
+                                and not recovery.NET.online):
+                    with self.lock:
+                        self.running.append(got[1])
+            finally:
+                gate.release()
+            if not got:
+                heavy_on = any(r not in self.light_ids for r in self.running)
+                time.sleep((3 if heavy_on else 10) if q.qsize() else 1)
+                continue
+            prio, jid, j, d = got
             needs_net = j["kind"] in NET_KINDS and j["params"].get("source") != "recording"
             if needs_net and not recovery.NET.online:
                 with self.lock:
@@ -272,12 +299,21 @@ class Worker:
                 store.update_job(jid, message="OFFLINE: waiting for internet. This job runs by itself when it is back.")
                 continue
             self.current = jid
+            loadgate.set_mode(d)
             with self.lock:
-                self.running.append(jid)
+                alone = self.running == [jid]
+                for m in self.meters.values():   # another job runs too: neither peak is that job's alone
+                    m["alone"] = False
+                self.meters[jid] = {"meter": loadgate.Meter(), "kind": j["kind"], "threads": d["threads"],
+                                    "alone": alone}
                 if light:
                     self.light_ids.add(jid)
+                if d["mode"] == "slow":
+                    loadgate.slow_running.add(jid)
             started = time.time()
-            store.update_job(jid, status="running", started=started, progress="Starting...", message="")
+            store.update_job(jid, status="running", started=started, progress="Starting...",
+                             message="Low memory: running slowly and safely (lowest priority, recordings go first)."
+                             if d["mode"] == "slow" else "")
             try:
                 fn = {"find": self._find, "cut_top": self._cut_top, "cut_one": self._cut_one}.get(j["kind"])
                 if fn is None:
@@ -310,25 +346,45 @@ class Worker:
                     if jid in self.running:
                         self.running.remove(jid)
                     self.light_ids.discard(jid)
+                    loadgate.slow_running.discard(jid)
+                    m = self.meters.pop(jid, None)
                     idle = not self.running
                 self.current = None
+                loadgate.set_mode(None)
+                self._note_peak(jid, m)
+                gc.collect()                      # give the job's memory back right away
                 if idle:                          # never delete another running job's temp files
                     self._clean_pieces()
 
+    def _note_peak(self, jid, m):
+        """Remember the real peak memory of a job that ran alone and finished (its kind's memory need)."""
+        if not m:
+            return
+        try:
+            peak = m["meter"].sample()
+            j = store.job(jid) or {}
+            if m["alone"] and j.get("status") == "done" and peak > 0:
+                loadgate.record_peak(m["kind"], peak, m["threads"])
+                print(f"[jobs] job {jid} ({m['kind']}, {m['threads']} thread(s)): peak memory {peak:.0f} MB")
+        except Exception as e:
+            print(f"[jobs] memory peak not saved for job {jid}: {e}")
+
     # ---------- running tools ----------
-    def run(self, jid, cmd, cwd=None, step=""):
-        """Run a program (no shell), stream its output into the job progress. Returns the full output."""
+    def run(self, jid, cmd, cwd=None, step="", on_line=None):
+        """Run a program (no shell), stream its output into the job progress. Returns the full output.
+        on_line: called with every output line instead of keeping them all (long outputs, e.g. hours of loudness
+        readings, never pile up in memory); then only the last 30 lines are returned."""
         if jid in self.cancel_ids:
             raise Cancelled()
         if Path(str(cmd[0])).name.lower().startswith("whisper-cli"):
             with WHISPER_LOCK:                # never two speech models in memory
-                return self._run(jid, cmd, cwd, step)
-        return self._run(jid, cmd, cwd, step)
+                return self._run(jid, cmd, cwd, step, on_line)
+        return self._run(jid, cmd, cwd, step, on_line)
 
-    def _run(self, jid, cmd, cwd, step):
+    def _run(self, jid, cmd, cwd, step, on_line=None):
         try:
-            p = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW | BELOW_NORMAL)
+            p = subprocess.Popen(loadgate.cap_cmd(cmd), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW | loadgate.priority_now())
         except FileNotFoundError:
             raise Fail(f"Could not start {Path(str(cmd[0])).name}. Is it installed?")
         with self.lock:
@@ -345,11 +401,17 @@ class Worker:
                 s = raw.decode("utf-8", "replace").strip()
                 if s:
                     lines.append(s)
+                    if on_line:
+                        on_line(s)
+            if on_line and len(lines) > 200:
+                del lines[:-30]
             if lines and time.time() - last > 0.5:
                 last = time.time()
                 store.update_job(jid, progress=f"{step}{short(lines[-1])}", log="\n".join(lines[-30:]))
         if buf.strip():
             lines.append(buf.decode("utf-8", "replace").strip())
+            if on_line:
+                on_line(lines[-1])
         p.wait()
         store.update_job(jid, log="\n".join(lines[-30:]))
         if jid in self.cancel_ids:
@@ -732,6 +794,26 @@ def finish_output(tmp, out):
     final = free_path(out)
     os.rename(tmp, final)                     # rename never replaces an existing file on Windows
     return final
+
+
+def stream_lines(cmd, on_line, timeout=300, cwd=None):
+    """Run a helper program and hand every line of its standard output to on_line (nothing is kept in memory).
+    Uses the thread caps + priority of the running job. Returns the exit code (None = timed out / not started)."""
+    try:
+        p = subprocess.Popen(loadgate.cap_cmd(cmd), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL, cwd=cwd, creationflags=NO_WINDOW | loadgate.priority_now())
+    except OSError:
+        return None
+    end = time.time() + timeout
+    timer = threading.Timer(timeout, lambda: p.poll() is None and p.kill())
+    timer.start()
+    try:
+        for raw in p.stdout:
+            on_line(raw.decode("utf-8", "replace").rstrip())
+        p.wait()
+    finally:
+        timer.cancel()
+    return None if time.time() > end else p.returncode
 
 
 def kill_tree(pid):

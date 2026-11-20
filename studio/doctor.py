@@ -88,8 +88,9 @@ def check():
 def summary():
     items = check()
     missing = [i for i in items if not i["ok"]]
+    import loadgate
     return {"items": items, "missing_required": [i["name"] for i in missing if i["required"]],
-            "missing_optional": [i["name"] for i in missing if not i["required"]]}
+            "missing_optional": [i["name"] for i in missing if not i["required"]], "pc": loadgate.pc_check()}
 
 
 def print_report():
@@ -98,6 +99,7 @@ def print_report():
     except Exception as e:
         print(f"Tools check failed: {e}")
         return
+    print(f"  PC check: {s['pc']['text']}")
     for i in s["items"]:
         if not i["ok"]:
             tag = "MISSING (needed)" if i["required"] else "missing (optional)"

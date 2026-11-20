@@ -1,32 +1,58 @@
-"""Keeps the PC smooth WITHOUT lowering quality: heavy jobs (render, captions, cutting) wait while the PC is busy and
-carry on by themselves later. Nothing is skipped, only delayed. Recordings are never touched by this.
+"""Keeps the PC smooth WITHOUT lowering quality (same 1080p, same caption model, same look): clip work waits while the
+PC is busy and carries on by itself later. Nothing is skipped, only delayed. Recordings are never touched by this.
 
-Busy = free RAM under 0.9 GB (8 GB PCs) / 1.2 GB (16 GB) / 1.5 GB (bigger), CPU above 85 % for a whole minute, or a full-screen program (a game, a full-screen
-video) in front. Background extras (card thumbnails, caption backfill, old-content clipping) wait for 'idle':
-not busy, no heavy job running or waiting, CPU under 50 % for a minute."""
+Memory, per job kind (8 GB laptops, 2026-11-20):
+  * Every job kind has its OWN memory need (NEED_MB below, replaced by the real peak measured on this PC after a job
+    of that kind ran alone). A small job (post-worthy score, post pack) starts as soon as there is room for IT, not
+    after a fixed 0.9 GB.
+  * Room = free RAM minus RESERVE_MB (kept for Windows and the recordings).
+  * Lots of room: normal speed. A bit of room: helper programs get 2 threads (less memory, same output quality).
+  * Never wait forever: a job that waited SLOW_AFTER_S (20 min) runs in "slow and safe" mode (1 ffmpeg thread,
+    2 whisper threads, Windows' lowest priority) as long as Windows' committed memory keeps SLOW_HEADROOM_MB (300 MB)
+    free after the job's need. Recordings run at normal priority, so they always come first.
+Also busy = CPU above 85 % for a whole minute, or a full-screen program (a game, a full-screen video) in front.
+Background extras (card thumbnails, caption backfill, old-content clipping) wait for 'idle': not busy, no clip job
+running or waiting, CPU under 50 % for a minute."""
 import ctypes
+import os
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 import psutil
 
 import store
 
-def _default_free_mb():
-    """Free RAM a heavy job waits for, matched to the PC: a render needs about 0.6-0.9 GB. On an 8 GB laptop that
-    usually has 0.5-1.0 GB free, 1.2 GB would make clips wait for hours, so smaller PCs use 0.9 GB."""
-    total = psutil.virtual_memory().total / 2**30
-    return 900 if total <= 9 else 1200 if total <= 17 else 1500
-
-
-DEFAULTS = {"heavy_min_free_mb": _default_free_mb(), "heavy_max_cpu": 85, "heavy_wait_fullscreen": True}
+DEFAULTS = {"heavy_max_cpu": 85, "heavy_wait_fullscreen": True}
 IDLE_MAX_CPU = 50
 WINDOW_S = 60                     # CPU is judged over the last minute, not a single spike
+RESERVE_MB = 250                  # always left free for Windows and the recordings
+SLOW_AFTER_S = 20 * 60            # waited this long: run it slowly instead of waiting more
+SLOW_HEADROOM_MB = 300            # slow mode only while Windows' committed memory keeps this much free
+BELOW_NORMAL = 0x00004000         # Windows priority classes for helper programs
+IDLE_PRIO = 0x00000040            # "low" in Task Manager: only uses the PC when nothing else wants it
+
+# Peak RAM (MB) of each job kind at normal speed: the studio's helper programs (ffmpeg, whisper.cpp, node...) plus
+# what the studio itself adds while the job runs. These are first estimates (render ~0.6-0.9 GB measured 2026-11-19,
+# whisper base ~330 MB); the real peak measured on this PC replaces them (setting "mem_peaks").
+RENDER_MB = 750
+NEED_MB = {
+    "pw_score": 200, "postpack": 220, "social_post": 120, "channel_sort": 150, "card_thumbs": 150,
+    "facecam_frame": 200, "facecam_auto": 350, "facecam_check": 350, "layout_detect": 350, "layout_check": 350,
+    "find": 600, "old_prep": 300, "upload_copy": 600, "caption": 750,
+    "live_clip": RENDER_MB, "live_rehook": RENDER_MB, "cut_one": RENDER_MB, "cut_top": RENDER_MB,
+    "autovod_cut": RENDER_MB, "old_cut": RENDER_MB, "recut": RENDER_MB, "channel_remake": RENDER_MB,
+    "edit_save": RENDER_MB, "clip_video": RENDER_MB, "export": RENDER_MB,
+}
+LOW_SHARE, SLOW_SHARE = 0.75, 0.6  # estimated need with 2 threads / 1 thread (until measured on this PC)
+METERED = ("ffmpeg", "ffprobe", "whisper-cli", "node", "twitchdownloadercli", "yt-dlp")
 
 _cpu = deque(maxlen=WINDOW_S // 5 + 1)
 _started = False
 _lock = threading.Lock()
+_ctx = threading.local()          # the speed mode of the job this thread runs
+slow_running = set()              # job ids running in slow mode now (for the Home page)
 
 
 def settings():
@@ -60,6 +86,176 @@ def cpu_all_high(limit):
     with _lock:
         xs = list(_cpu)
     return len(xs) >= WINDOW_S // 5 and min(xs) > limit
+
+
+# ---------------------------------------------------------------- memory readings
+class _MEMSTATUS(ctypes.Structure):
+    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+
+def free_mb():
+    return psutil.virtual_memory().available / 2**20
+
+
+def commit_free_mb():
+    """How much more memory Windows can promise to programs (commit limit minus committed). If this runs out, programs
+    crash, so slow mode keeps SLOW_HEADROOM_MB of it free."""
+    try:
+        m = _MEMSTATUS()
+        m.dwLength = ctypes.sizeof(_MEMSTATUS)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return m.ullAvailPageFile / 2**20
+    except Exception:
+        pass
+    sw = psutil.swap_memory()
+    return (psutil.virtual_memory().available + sw.free) / 2**20
+
+
+def full_threads():
+    try:
+        return max(1, int(store.get_setting("ffmpeg_threads", 4)))
+    except (TypeError, ValueError):
+        return 4
+
+
+# ---------------------------------------------------------------- memory need per job kind
+def _peaks():
+    p = store.get_setting("mem_peaks", {})
+    return p if isinstance(p, dict) else {}
+
+
+def need_mb(kind, threads=None):
+    """Peak RAM this kind of job needs with this many helper threads (default: normal speed)."""
+    full = full_threads()
+    threads = full if threads is None else threads
+    seen = _peaks().get(kind) or {}
+    exact = seen.get(f"t{threads}") or []
+    if exact:
+        return round(max(exact) * 1.15)            # the real peak on this PC + 15 % margin
+    base = NEED_MB.get(kind, RENDER_MB)
+    if seen.get(f"t{full}"):
+        base = max(seen[f"t{full}"]) * 1.15
+    if threads >= full:
+        return round(base)
+    return round(base * (SLOW_SHARE if threads <= 1 else LOW_SHARE))
+
+
+def record_peak(kind, mb, threads):
+    """Keep the last 8 measured peaks of a job kind (per thread count)."""
+    if not kind or mb <= 0:
+        return
+    p = _peaks()
+    k = p.setdefault(kind, {})
+    k[f"t{threads}"] = (k.get(f"t{threads}") or [])[-7:] + [round(mb)]
+    store.set_setting("mem_peaks", p)
+
+
+class Meter:
+    """Peak memory of one job: the studio's helper programs (ffmpeg, whisper.cpp, node...; recordings are not counted)
+    plus what the studio process itself grew by. sample() is called every 0.5 s while the job runs."""
+
+    def __init__(self):
+        self.me = psutil.Process()
+        self.base = self._own()
+        self.peak = 0.0
+        self.single = 0.0
+
+    def _own(self):
+        mi = self.me.memory_info()
+        return getattr(mi, "private", mi.rss) / 2**20
+
+    def sample(self):
+        tot = 0.0
+        try:
+            kids = self.me.children(recursive=True)
+        except psutil.Error:
+            kids = []
+        for ch in kids:
+            try:
+                if not ch.name().lower().startswith(METERED):
+                    continue
+                mi = ch.memory_info()
+                tot += mi.rss / 2**20
+                self.single = max(self.single, getattr(mi, "peak_wset", mi.rss) / 2**20)
+            except psutil.Error:
+                pass
+        try:
+            own = max(0.0, self._own() - self.base)
+        except psutil.Error:
+            own = 0.0
+        self.peak = max(self.peak, tot + own, self.single + own)
+        return self.peak
+
+
+# ---------------------------------------------------------------- the speed mode of the running job
+def set_mode(mode):
+    _ctx.mode = mode
+
+
+def mode():
+    return getattr(_ctx, "mode", None) or {"mode": "normal", "threads": full_threads(), "whisper_threads": 4,
+                                           "priority": BELOW_NORMAL}
+
+
+def threads_now():
+    return mode()["threads"]
+
+
+def priority_now():
+    return mode()["priority"]
+
+
+def cap_cmd(cmd, m=None):
+    """Same command with the thread caps of the current speed mode. Fewer threads = less memory; the output quality is
+    the same (decoding is identical; x264 keeps its CRF/preset)."""
+    m = m or mode()
+    cmd = [str(c) for c in cmd]
+    if not cmd:
+        return cmd
+    name = Path(cmd[0]).name.lower()
+    if name.startswith("whisper-cli"):
+        out = list(cmd)
+        for i, c in enumerate(out[:-1]):
+            if c in ("-t", "--threads"):
+                try:
+                    out[i + 1] = str(max(1, min(int(out[i + 1]), m["whisper_threads"])))
+                except ValueError:
+                    pass
+        if "-t" not in out and "--threads" not in out:
+            out[1:1] = ["-t", str(m["whisper_threads"])]
+        return out
+    if not name.startswith("ffmpeg") or "-i" not in cmd:
+        return cmd
+    n = m["threads"]
+    out = list(cmd)
+    for i, c in enumerate(out[:-1]):               # cap threads that are already set
+        if c in ("-threads", "-filter_threads", "-filter_complex_threads"):
+            try:
+                v = int(out[i + 1])
+                out[i + 1] = str(n if v == 0 else min(v, n))
+            except ValueError:
+                pass
+    # decoder threads for every input that has none
+    i, seg = 1, 1
+    while i < len(out) - 1:
+        if out[i] == "-i":
+            if "-threads" not in out[seg:i]:
+                out[i:i] = ["-threads", str(n)]
+                i += 2
+            seg = i + 2
+            i += 2
+            continue
+        i += 1
+    # encoder threads for the (last) output
+    if seg < len(out) and "-threads" not in out[seg:-1]:
+        out[-1:-1] = ["-threads", str(n)]
+    for opt in ("-filter_complex_threads", "-filter_threads"):
+        if opt not in out:
+            out[1:1] = [opt, str(n)]
+    return out
 
 
 # ---------------------------------------------------------------- full-screen check (Windows)
@@ -112,12 +308,8 @@ def _front_name():
 
 
 # ---------------------------------------------------------------- the checks
-def busy_reason():
-    """Plain-words reason why heavy work should wait now, or '' when it may start."""
+def _other_reason():
     s = settings()
-    free = psutil.virtual_memory().available
-    if free < s["heavy_min_free_mb"] * 1e6:
-        return f"little free memory ({free / 1e9:.1f} GB free, needs {s['heavy_min_free_mb'] / 1000:.1f} GB)"
     if cpu_all_high(s["heavy_max_cpu"]):
         return f"the processor has been busy for a minute ({cpu_minute():.0f}%)"
     if s["heavy_wait_fullscreen"]:
@@ -127,9 +319,40 @@ def busy_reason():
     return ""
 
 
-def idle_reason(worker=None):
+def decide(kind, waited_s=0.0):
+    """May a job of this kind start now, and how fast? Returns
+    {"ok", "mode": normal|slow, "threads", "whisper_threads", "priority", "reason", "need_mb"}."""
+    full = full_threads()
+    room = free_mb() - RESERVE_MB
+    other = _other_reason()
+    need_full, need_low, need_slow = need_mb(kind, full), need_mb(kind, 2), need_mb(kind, 1)
+    base = {"ok": True, "mode": "normal", "whisper_threads": 4, "priority": BELOW_NORMAL, "reason": ""}
+    if not other:
+        if room >= need_full:
+            return {**base, "threads": full, "need_mb": need_full}
+        if room >= need_low:
+            return {**base, "threads": min(2, full), "whisper_threads": 2, "need_mb": need_low}
+    why = other or f"little free memory ({free_mb():.0f} MB free, this task needs about " \
+                   f"{need_low + RESERVE_MB:.0f} MB)"
+    if waited_s >= SLOW_AFTER_S:
+        headroom = commit_free_mb() - need_slow
+        if headroom >= SLOW_HEADROOM_MB:
+            return {"ok": True, "mode": "slow", "threads": 1, "whisper_threads": 2, "priority": IDLE_PRIO,
+                    "reason": why, "need_mb": need_slow}
+        why += "; Windows' memory is nearly full, so it cannot even run slowly yet"
+    return {"ok": False, "mode": "wait", "threads": 1, "whisper_threads": 2, "priority": IDLE_PRIO, "reason": why,
+            "need_mb": need_low}
+
+
+def busy_reason(kind="live_clip"):
+    """Plain-words reason why a job of this kind should wait now, or '' when it may start at some speed."""
+    d = decide(kind)
+    return "" if d["ok"] else d["reason"]
+
+
+def idle_reason(worker=None, kind="card_thumbs"):
     """'' when background extras may run (PC idle), else why not."""
-    why = busy_reason()
+    why = busy_reason(kind)
     if why:
         return why
     if (worker.running or worker.queued_count()) if worker is not None else store.open_jobs():
@@ -142,12 +365,22 @@ def idle_reason(worker=None):
 
 def status(worker=None):
     """For the Home page: the PC load in plain words."""
-    why = busy_reason()
     waiting = worker.queued_count() if worker is not None else 0
     running = bool(worker and [r for r in worker.running if r not in worker.light_ids])
+    slow = bool(worker and [r for r in worker.running if r in slow_running])
+    left = waiting + (len(worker.running) if worker is not None else 0)
     c = cpu_minute()
     vm = psutil.virtual_memory()
-    if why:
+    why = busy_reason("pw_score") or (busy_reason() if waiting else "")
+    low_mem = "memory" in why
+    if slow:
+        text = f"Low memory: making clips slowly ({left} left). Recordings always go first."
+        level = "slow"
+    elif why and low_mem and waiting:
+        text = (f"Low memory: {waiting} task{'s' if waiting != 1 else ''} waiting. Each one starts when there is room "
+                f"for it, or slowly after 20 minutes.")
+        level = "busy"
+    elif why:
         text = f"Your PC is busy: {why}."
         if waiting:
             text += f" {waiting} task{'s' if waiting != 1 else ''} will be done when it is free."
@@ -162,3 +395,17 @@ def status(worker=None):
         level = "free"
     return {"level": level, "text": text, "reason": why, "waiting": waiting, "cpu": None if c is None else round(c),
             "free_gb": round(vm.available / 1e9, 1)}
+
+
+# ---------------------------------------------------------------- PC check (setup + Tools check)
+def pc_check():
+    """The PC's memory in plain words. 8 GB is the minimum (works, clips a bit slower); 16 GB is smoother."""
+    gb = psutil.virtual_memory().total / 2**30      # an "8 GB" laptop shows about 7.2-7.9 GB usable
+    shown = round(gb, 1)
+    if gb < 6:
+        return {"ok": False, "ram_gb": shown,
+                "text": f"{shown} GB memory: too little. The studio needs at least 8 GB."}
+    if gb < 12:
+        return {"ok": True, "ram_gb": shown,
+                "text": f"8 GB memory ({shown} GB usable): works, clips are a bit slower. 16 GB is smoother."}
+    return {"ok": True, "ram_gb": shown, "text": f"{shown:.0f} GB memory: good, clips are made quickly."}

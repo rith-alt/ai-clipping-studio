@@ -47,7 +47,10 @@ def available():
 
 
 def _detector(w, h):
+    """A fresh YuNet model for one run; it is let go as soon as the run returns (not kept in memory)."""
     import cv2
+    import loadgate
+    cv2.setNumThreads(loadgate.threads_now())     # fewer threads = less memory; same faces found
     return cv2.FaceDetectorYN.create(str(MODEL), "", (w, h), SCORE, 0.3, 50)
 
 

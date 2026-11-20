@@ -87,7 +87,7 @@ function renderStatus() {
     if (lv && lv.chat) out.push(chip("Chat", lv.chat.state, lv.chat.state === "connected" ? "ok" : lv.chat.state === "reconnecting" ? "warn" : "idle", lv.chat.detail || "Twitch chat connection"));
     out.push(chip("Live auto", h.auto_live ? "On" : "Off", h.auto_live ? "ok" : "idle", "Live clipping by itself"));
     out.push(chip("Past streams", h.auto_past ? "On" : "Off", h.auto_past ? "ok" : "idle", "Clips finished streams by itself"));
-    if (h.load) out.push(chip("PC", h.load.level === "busy" ? "Busy" : h.load.level === "working" ? "Working" : "Has room", h.load.level === "busy" ? "warn" : h.load.level === "working" ? "run" : "ok", h.load.text));
+    if (h.load) out.push(chip("PC", h.load.level === "busy" ? "Busy" : h.load.level === "slow" ? "Low memory: slow" : h.load.level === "working" ? "Working" : "Has room", h.load.level === "busy" || h.load.level === "slow" ? "warn" : h.load.level === "working" ? "run" : "ok", h.load.text));
   }
   el.innerHTML = out.join("");
 }

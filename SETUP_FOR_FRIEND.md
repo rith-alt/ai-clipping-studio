@@ -6,6 +6,15 @@
 
 That is all. You do not install or download anything else by hand.
 
+## What your PC needs
+- Windows 10 or 11, at least **8 GB memory (RAM)**. 8 GB works; clips are made a bit slower. 16 GB is smoother.
+  The setup and Settings -> Advanced -> Tools check show a PC check in plain words.
+- About 3 GB free disk for the tools, plus room for recordings (about 3.6 GB per hour of 1080p60).
+- On 8 GB the studio never lowers quality (same 1080p, same caption model, same look). When memory is low, each clip
+  task waits until there is room for it; small tasks run first. A task that waited 20 minutes is made slowly and
+  safely in the background, and recordings always come first. The Home page says e.g.
+  "Low memory: making clips slowly (3 left)".
+
 ## What the setup does
 - Asks for a folder (press Enter for `C:\ClipStudio-app`). Choose a folder **outside OneDrive**.
 - Downloads portable copies of the tools the studio needs, only from their official sources, and checks every
@@ -44,7 +53,8 @@ Settings > General > "Use from your phone". Both switches are OFF until you turn
 Updates install automatically every time you start the studio (before it opens, so never while it records). Turn
 this off in Settings -> Updates. Every update backs up your database, tests the new version on a copy of your data,
 and rolls back if anything fails. Your data folder (`%USERPROFILE%\ClipStudio\data`, clips in
-`%USERPROFILE%\ClipStudio\clips`) is never touched.
+`%USERPROFILE%\ClipStudio\clips`, recordings in `%USERPROFILE%\ClipStudio\recordings`, all outside OneDrive) is
+never touched.
 
 ## Limits on a strong PC
 The studio picks safe limits from your CPU, RAM and disk at first start. You can raise them in Settings.

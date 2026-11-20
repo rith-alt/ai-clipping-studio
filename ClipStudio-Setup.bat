@@ -75,6 +75,13 @@ $Total = $Items.Count + 3
 Say ''
 Say 'AI Clipping Studio setup' 'Cyan'
 Say 'Everything goes into ONE folder. Nothing is installed into Windows and no settings are changed.'
+# PC check in plain words (an "8 GB" laptop shows about 7.2-7.9 GB usable)
+try {
+    $ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB, 1)
+    if ($ramGB -lt 6) { Say "PC check: $ramGB GB memory. That is too little: the studio needs at least 8 GB. Setup goes on, but clips will be very slow." 'Yellow' }
+    elseif ($ramGB -lt 12) { Say "PC check: 8 GB memory ($ramGB GB usable). Works, clips are a bit slower. 16 GB is smoother." }
+    else { Say "PC check: $ramGB GB memory. Good, clips are made quickly." 'Green' }
+} catch {}
 $Root = $env:CLIPSTUDIO_SETUP_DIR
 if (-not $Root) {
     Say ''

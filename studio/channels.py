@@ -242,14 +242,15 @@ TOP_MIN = 20                   # no clear winner: the top-scoring channel is sti
 def loudness(path):
     """(loudest moment, typical level, difference in dB) from momentary loudness (0.4 s windows). None if no audio.
     A big difference = shouting / laughing / a loud reaction; a small one = calm."""
-    try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
-                            "ebur128=metadata=1,ametadata=print:key=lavfi.r128.M:file=-", "-f", "null", "-"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
-                           creationflags=jobs.NO_WINDOW)
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    vals = [float(v) for v in re.findall(r"lavfi\.r128\.M=(-?[\d.]+)", r.stdout) if float(v) > -70]
+    vals = []
+
+    def feed(line):                       # read line by line (the whole output is never kept)
+        m = re.match(r"lavfi\.r128\.M=(-?[\d.]+)", line)
+        if m and float(m.group(1)) > -70:
+            vals.append(float(m.group(1)))
+
+    jobs.stream_lines(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+                       "ebur128=metadata=1,ametadata=print:key=lavfi.r128.M:file=-", "-f", "null", "-"], feed, 180)
     if len(vals) < 10:
         return None
     vals.sort()

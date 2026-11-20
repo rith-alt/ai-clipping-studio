@@ -375,7 +375,7 @@ async function statusTick() {
   try {
     const d = await api("/api/home");
     $("#sbRec").innerHTML = d.recording.length ? `<span class="recdot"></span>Recording ${esc(listNames(d.recording))}` : "";
-    if (d.load) { $("#sbLoad").textContent = d.load.level === "busy" ? "PC busy" : d.load.level === "working" ? "Making clips" : "PC has room";
+    if (d.load) { $("#sbLoad").textContent = d.load.level === "busy" ? "PC busy" : d.load.level === "slow" ? "Low memory: slow" : d.load.level === "working" ? "Making clips" : "PC has room";
       $("#sbLoad").className = "sbitem load-" + d.load.level; $("#sbLoad").title = d.load.text; }
     setCount($("#navReviewCount"), d.needs_review); setCount($("#tabReviewCount"), d.needs_review);
     noteCheck(d);
@@ -3096,7 +3096,8 @@ async function loadDoctor() {
     const rows = d.items.map((i) => `<tr><td>${i.ok ? '<span class="badge ok">OK</span>' : i.required ? '<span class="badge live">MISSING</span>' : '<span class="badge wait">missing</span>'}</td>
       <td><b>${esc(i.name)}</b><br><span class="muted small">for ${esc(i.what_for)}${i.required ? "" : " (optional)"}</span></td>
       <td class="small">${i.ok ? "" : esc(i.how)}</td></tr>`).join("");
-    $("#doctorList").innerHTML = `<table class="tbl"><tbody>${rows}</tbody></table>` +
+    const pc = d.pc ? `<p class="${d.pc.ok ? "small" : "bad small"}"><b>PC check:</b> ${esc(d.pc.text)}</p>` : "";
+    $("#doctorList").innerHTML = pc + `<table class="tbl"><tbody>${rows}</tbody></table>` +
       (d.missing_required.length ? `<p class="bad small">Needed before the studio works fully: ${esc(d.missing_required.join(", "))}</p>` : '<p class="small">All needed tools found.</p>');
   } catch (e) { $("#doctorList").textContent = "Tools check failed: " + e.message; }
 }

@@ -377,12 +377,18 @@ def caption_job(worker, jid, p):
 
 
 def wait_for_ram(worker, jid, need, phase, max_wait=60):
-    """Wait up to max_wait seconds for enough free RAM. Returns None if OK, else the free amount (bytes)."""
+    """Wait up to max_wait seconds for enough free RAM. Returns None if OK, else the free amount (bytes).
+    Never skips just because free RAM is low: after the wait (at once in slow-and-safe mode) it goes ahead as long as
+    Windows' committed memory still has 300 MB left after the speech model (slower, but the same captions)."""
+    import loadgate
     t = time.time()
     while True:
         free = psutil.virtual_memory().available
         if free >= need:
             return None
+        if loadgate.mode()["mode"] == "slow" or time.time() - t >= max_wait:
+            if loadgate.commit_free_mb() - need / 2**20 >= loadgate.SLOW_HEADROOM_MB:
+                return None
         if time.time() - t >= max_wait:
             return free
         worker.step(jid, f"Waiting for free memory before {phase} ({free / 1e6:.0f} MB free, "

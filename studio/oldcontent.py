@@ -440,21 +440,24 @@ def _prep_vod(worker, jid, i):
 
 def yt_loud_moments(worker, jid, audio):
     """Loud moments of an audio file: 1 s loudness vs the median of +-5 min. [(t, dB over normal)]."""
-    code, lines = worker.run(jid, ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-i", audio, "-vn",
-                                   "-af", "ebur128=metadata=1,ametadata=print:key=lavfi.r128.S:file=-", "-f", "null", "-"],
-                             step="Reading the sound: ")
-    per_s, t = {}, None
-    for line in lines:
+    per_s, st = {}, {"t": None}
+
+    def feed(line):                       # one line at a time: hours of readings never pile up in memory
         m = re.search(r"pts_time:([\d.]+)", line)
         if m:
-            t = float(m.group(1))
-        elif line.startswith("lavfi.r128.S=") and t is not None:
+            st["t"] = float(m.group(1))
+        elif line.startswith("lavfi.r128.S=") and st["t"] is not None:
             try:
                 v = float(line.split("=", 1)[1])
             except ValueError:
-                continue
+                return
             if v > -70:
-                per_s[int(t)] = max(per_s.get(int(t), -99), v)
+                k = int(st["t"])
+                per_s[k] = max(per_s.get(k, -99), v)
+
+    worker.run(jid, ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-i", audio, "-vn",
+                     "-af", "ebur128=metadata=1,ametadata=print:key=lavfi.r128.S:file=-", "-f", "null", "-"],
+               step="Reading the sound: ", on_line=feed)
     if not per_s:
         return []
     ts = sorted(per_s)

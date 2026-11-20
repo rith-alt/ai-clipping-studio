@@ -21,10 +21,20 @@ import subprocess
 import time
 from pathlib import Path
 
-import numpy as np
-
 import jobs
+import loadgate
 import store
+
+
+class _LazyNumpy:
+    """numpy is loaded the first time a clip is measured, not when the studio starts (less memory while idle)."""
+    def __getattr__(self, name):
+        import numpy
+        globals()["np"] = numpy
+        return getattr(numpy, name)
+
+
+np = _LazyNumpy()
 
 CHAT_X = 4.0                 # chat must be at least 4x normal to count (was 2x)
 MIN_SIGNALS = 3
@@ -45,17 +55,14 @@ SECRET_RE = re.compile(r"\b(secret|hidden|easter egg|did you know|tip|trick|how 
 
 
 # ===================== measuring =====================
-def _run(cmd, timeout=300):
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=jobs.NO_WINDOW)
+def _run(cmd, timeout=300, cwd=None):
+    return subprocess.run(loadgate.cap_cmd(cmd), capture_output=True, timeout=timeout, cwd=cwd,
+                          creationflags=jobs.NO_WINDOW | loadgate.priority_now())
 
 
 def grey_frames(path, start=0.0, dur=None, crop=None):
     """(frames n x GH x GW int16, fps). crop = (x, y, w, h) fractions of the picture."""
-    vf = []
-    if crop:
-        x, y, w, h = crop
-        vf.append(f"crop=trunc(iw*{w:.4f}/2)*2:trunc(ih*{h:.4f}/2)*2:trunc(iw*{x:.4f}):trunc(ih*{y:.4f})")
-    vf += [f"fps={FPS}", f"scale={GW}:{GH}:flags=area", "format=gray"]
+    vf = _grey_filter(crop)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "2", "-skip_loop_filter", "all"]
     if start:
         cmd += ["-ss", f"{start:.2f}"]
@@ -67,11 +74,40 @@ def grey_frames(path, start=0.0, dur=None, crop=None):
         r = _run(cmd)
     except (subprocess.TimeoutExpired, OSError):
         return None
-    a = np.frombuffer(r.stdout, np.uint8)
+    return _frames_from(r.stdout)
+
+
+def _grey_filter(crop=None):
+    vf = []
+    if crop:
+        x, y, w, h = crop
+        vf.append(f"crop=trunc(iw*{w:.4f}/2)*2:trunc(ih*{h:.4f}/2)*2:trunc(iw*{x:.4f}):trunc(ih*{y:.4f})")
+    return vf + [f"fps={FPS}", f"scale={GW}:{GH}:flags=area", "format=gray"]
+
+
+def _frames_from(raw):
+    a = np.frombuffer(raw, np.uint8)
     n = len(a) // (GW * GH)
     if n < 4:
         return None
     return a[:n * GW * GH].reshape(n, GH, GW).astype(np.int16)
+
+
+def _r128_reader(out, key="lavfi.r128.M"):
+    """Line handler that collects (t, loudness) from ffmpeg's ametadata print, one line at a time."""
+    st = {"t": None}
+    pre = key + "="
+
+    def feed(line):
+        m = re.search(r"pts_time:([\d.]+)", line)
+        if m:
+            st["t"] = float(m.group(1))
+        elif line.startswith(pre) and st["t"] is not None:
+            try:
+                out.append((st["t"], float(line.split("=", 1)[1])))
+            except ValueError:
+                pass
+    return feed
 
 
 def loudness(path, start=0.0, dur=None):
@@ -83,20 +119,8 @@ def loudness(path, start=0.0, dur=None):
     if dur:
         cmd += ["-t", f"{dur:.2f}"]
     cmd += ["-vn", "-af", "ebur128=metadata=1,ametadata=print:key=lavfi.r128.M:file=-", "-f", "null", "-"]
-    try:
-        r = _run(cmd, 180)
-    except (subprocess.TimeoutExpired, OSError):
-        return []
-    out, t = [], None
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
-        m = re.search(r"pts_time:([\d.]+)", line)
-        if m:
-            t = float(m.group(1))
-        elif line.startswith("lavfi.r128.M=") and t is not None:
-            try:
-                out.append((t, float(line.split("=", 1)[1])))
-            except ValueError:
-                pass
+    out = []
+    jobs.stream_lines(cmd, _r128_reader(out), timeout=180)      # read line by line, never the whole output
     return out
 
 
@@ -633,6 +657,8 @@ def score_clip(cid, save=True):
     f = publish.facts(base)
     words = f.get("words") or []
     length = base.get("duration") or jobs.ffprobe(path).get("duration") or 0
+    # two light passes (picture at 96x54, then sound). Tested 2026-11-20: one combined ffmpeg pass gave identical numbers
+    # but was not lighter (69 vs 64 MB) or faster (8.1 vs 7.4 s) on a 34 s clip, so the simpler way is kept.
     frames = grey_frames(path, crop=analysis_region(lay))
     pic = picture(frames, skip_s=3.2 if lay.get("hook_on_screen") else 0.0)
     aud = audio(loudness(path))

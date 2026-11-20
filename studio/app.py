@@ -16,10 +16,11 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-import psutil
-from flask import Flask, abort, jsonify, request, send_file, session
-from werkzeug.security import check_password_hash, generate_password_hash
-from werkzeug.serving import make_server
+# Low memory (8 GB laptops): numpy's math library reserves memory for one helper thread per CPU core as soon as it
+# loads (measured: +380 MB committed on a 12-thread PC, +10 MB with 1 thread). The studio only does small element-wise
+# numpy work, so 1 thread gives exactly the same results. Must be set before anything imports numpy.
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Automatic update (2026-11-19): BEFORE anything else loads, install a new version if GitHub has one, then run the
@@ -29,6 +30,11 @@ if __name__ == "__main__" and not os.environ.get("CLIPSTUDIO_UPDATED"):
     if updater.auto_update(int(os.environ.get("CLIPSTUDIO_PORT", "8765"))):
         os.environ["CLIPSTUDIO_UPDATED"] = "1"
         sys.exit(subprocess.call([sys.executable, *sys.argv]))
+import psutil  # noqa: E402  (loaded after the update check, so the small waiting parent stays small)
+from flask import Flask, abort, jsonify, request, send_file, session  # noqa: E402
+from werkzeug.security import check_password_hash, generate_password_hash  # noqa: E402
+from werkzeug.serving import make_server  # noqa: E402
+
 import autovod  # noqa: E402
 import oldcontent  # noqa: E402
 import backfill  # noqa: E402
@@ -732,15 +738,36 @@ def clip_wave(cid):
     out = _editor_cache(c, "wave").with_suffix(".json")
     if out.exists():
         return ok(**json.loads(out.read_text()))
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"],
-                       capture_output=True, timeout=120, creationflags=jobs.NO_WINDOW | jobs.BELOW_NORMAL)
     import array
-    a = array.array("h", r.stdout[: len(r.stdout) // 2 * 2])
+    # streamed: only the loudest sample of every 10 ms is kept (never the whole sound track in memory)
+    blocks, n_samples, rest = [], 0, b""
+    p_ff = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(p), "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le",
+                             "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                            creationflags=jobs.NO_WINDOW | jobs.BELOW_NORMAL)
+    t_end = time.time() + 120
+    try:
+        while time.time() < t_end:
+            chunk = p_ff.stdout.read(80 * 1024)
+            if not chunk:
+                break
+            chunk = rest + chunk
+            cut = len(chunk) // 80 * 80                  # 40 samples (10 ms) = 80 bytes per block
+            rest = chunk[cut:]
+            a = array.array("h", chunk[:cut])
+            n_samples += len(a)
+            blocks += [max(abs(min(a[i:i + 40])), max(a[i:i + 40])) for i in range(0, len(a), 40)]
+        if len(rest) >= 2:
+            a = array.array("h", rest[: len(rest) // 2 * 2])
+            n_samples += len(a)
+            blocks.append(max(abs(min(a)), max(a)))
+    finally:
+        p_ff.kill() if p_ff.poll() is None else None
+        p_ff.wait()
     n = 800
-    step = max(1, len(a) // n)
-    peaks = [max((abs(x) for x in a[i:i + step]), default=0) / 32768 for i in range(0, step * n, step)][:n]
+    step = max(1, len(blocks) // n)
+    peaks = [max(blocks[i:i + step], default=0) / 32768 for i in range(0, step * n, step)][:n]
     top = max(peaks or [1]) or 1
-    data = {"peaks": [round(v / top, 3) for v in peaks], "duration": len(a) / 4000}
+    data = {"peaks": [round(v / top, 3) for v in peaks], "duration": n_samples / 4000}
     out.write_text(json.dumps(data))
     return ok(**data)
 
