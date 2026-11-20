@@ -316,6 +316,11 @@ def save_job(worker, jid, p):
                     moved.append(Path(x["path"]).name)
             except OSError as e:
                 note += f" The old file {Path(x['path']).name} could not be moved ({e}); it is kept where it was."
+    try:
+        import social
+        social.refresh_planned(root["id"])                  # planned posts: newest title / caption of this moment
+    except Exception as e:
+        print(f"[editsave] planned posts not refreshed: {e}")
     info_r = _info(root)
     el = info_r.get("edit_list") or {}
     el.update(saved=s, pending=None, saved_at=time.strftime("%Y-%m-%dT%H:%M:%S"))

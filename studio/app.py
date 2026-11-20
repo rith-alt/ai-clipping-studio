@@ -6,6 +6,7 @@ Start:  .venv\\Scripts\\python.exe studio\\app.py            (desktop window, fa
 import atexit
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -116,6 +117,7 @@ import exporter  # noqa: E402
 worker.extra["export"] = exporter.export_job
 import social  # noqa: E402
 social.init_db()
+social._post_cols()
 worker.extra["social_post"] = social.post_job
 social_sched = social.Scheduler(worker)
 worker.extra["channel_remake"] = channels.remake_job
@@ -200,6 +202,14 @@ def headers(resp):
     if (request.method in ("POST", "PUT", "DELETE") and resp.status_code < 400 and request.path.startswith(CHANGE_PREFIXES)
             and not any(x in request.path for x in CHANGE_SKIP)):
         store.bump_rev()                       # the Library refreshes the changed cards (no reload needed)
+        m = re.match(r"^/api/clips/(\d+)/", request.path)
+        if m:                                  # planned posts of that moment get its new title / caption
+            try:
+                c = store.clip(int(m.group(1)))
+                if c:
+                    social.refresh_planned((store.family_root(c) or c)["id"])
+            except Exception as e:
+                print(f"[sync] planned posts not refreshed: {e}")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; media-src 'self'; img-src 'self' data:; "
@@ -1639,7 +1649,8 @@ def social_edit_post(pid):
     v = social.variant({"title": str(d.get("title") or ""), "caption": str(d.get("caption") or ""),
                         "hashtags": str(d.get("hashtags") or ""), "first_comment": str(d.get("first_comment") or "")[:500]},
                        r[0]["platform"], social.tagsets().get(str(d.get("tagset") or ""), ""))
-    social.update_post(pid, title=v["title"], caption=v["caption"], hashtags=v["hashtags"], first_comment=v["first_comment"])
+    social.update_post(pid, title=v["title"], caption=v["caption"], hashtags=v["hashtags"], first_comment=v["first_comment"],
+                       texts_custom=1)                 # your own text: no longer follows the moment's title
     return ok(post=v)
 
 

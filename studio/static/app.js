@@ -1976,6 +1976,7 @@ async function pollJobs() {
     if (eKey !== lastEditKey) { const had = lastEditKey; lastEditKey = eKey; if (had || eKey) libDue = true; }   // editor Save ring on the card
     if (d.rev != null && d.rev !== lastRev) { if (lastRev !== null) libDue = true; lastRev = d.rev; }   // something changed anywhere
     if (page === "library") { if (libDue) refreshLibraryLive(); else if (libPending) renderLibrary(); }
+    else if (libDue || ed.otherDue) livePageRefresh(libDue);                  // Review, Social hub, Ready to post, editor
     if (page === "vod") renderVodJob();
     if (before && now && before.status !== now.status && now.status === "done") {
       if (now.result.session_id) { currentSession = now.result.session_id; if (page === "vod") loadVodPage(); }
@@ -2043,6 +2044,8 @@ function libGridUpdate(list) {
     } else if (!fresh) n.classList.add("noanim");
     n.style.setProperty("--i", Math.min(i, 12));
     libHtml.set(id, h); wireCard(n); out.push(n);
+    const pp = n.querySelector(".ppbox");
+    if (pp && pp.open) loadPack(pp);
   });
   grid.replaceChildren(...out);
   for (const id of [...libHtml.keys()]) if (!list.some((c) => String(c.id) === id)) libHtml.delete(id);
@@ -2076,6 +2079,43 @@ function wireCard(card) {
   card.querySelector(".unlinebtn")?.addEventListener("click", () => unline(Number(card.dataset.id)));
   card.querySelector(".editbtn")?.addEventListener("click", () => openEditor(Number(card.dataset.id)));
   wireGalleryCard(card);
+}
+// Other pages follow changes too (2026-11-20). A page is never rebuilt while you type in it or a video plays:
+// it catches up as soon as you stop.
+let liveBusyT = 0;
+function liveBusy(scope) {
+  const a = document.activeElement;
+  if (a && scope && scope.contains(a) && ["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName)) return true;
+  if (scope && [...scope.querySelectorAll("video")].some((v) => !v.paused)) return true;
+  return !$("#shWizard").classList.contains("hidden") || !$("#playerModal").classList.contains("hidden");
+}
+const rvSig = (c) => c ? JSON.stringify([c.id, c.title, c.hook_now, c.review, c.channel, c.description, c.hashtags, c.cap && c.cap.id, c.pw_score, c.approved_post, c.edit_job]) : "";
+async function livePageRefresh(changed) {
+  if (changed) ed.otherDue = true;
+  if (!ed.otherDue) return;
+  if (page === "review") {
+    if (liveBusy($("#rvBox"))) return;
+    ed.otherDue = false;
+    const id = rv.ids[rv.i];
+    const cur = (libClips.find((x) => x.id === id) || {});
+    const before = rvSig(cur.merged_into ? libClips.find((x) => x.id === cur.merged_into) : cur);
+    const d = await api("/api/clips").catch(() => null); if (!d) return;
+    libClips = d.clips; libChannels = d.channels || [];
+    const nc = libClips.find((x) => x.id === id) || {};
+    if (rvSig(nc.merged_into ? libClips.find((x) => x.id === nc.merged_into) : nc) !== before) { delete packCache[id]; showReview(); }
+  } else if (page === "social") {
+    if (liveBusy($("#page-social"))) return;
+    ed.otherDue = false; loadSocial();
+  } else if (page === "posting") {
+    if (liveBusy($("#page-posting"))) return;
+    ed.otherDue = false; loadPosting();
+  } else if (page === "editor") {
+    ed.otherDue = false;
+    const d = await api("/api/clips").catch(() => null); if (!d) return;
+    libClips = d.clips;
+    const c = libClips.find((x) => x.id === ed.rootId), t = $("#edTitle");
+    if (c && t && document.activeElement !== t && t.value !== (c.title || "")) t.value = c.title || "";   // title changed elsewhere
+  } else ed.otherDue = false;                       // the page loads fresh data when you open it
 }
 let libLoading = false, libAgain = false;
 async function refreshLibraryLive() {                 // "something changed" signal from the studio

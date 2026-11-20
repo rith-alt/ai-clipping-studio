@@ -69,6 +69,31 @@ def init_db():
         """)
 
 
+def _post_cols():
+    """texts_custom (2026-11-20): 1 = you changed this post's title/caption in the Social hub (then it keeps yours)."""
+    with store.connect() as con:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(social_posts)")}
+        if "texts_custom" not in cols:
+            con.execute("ALTER TABLE social_posts ADD COLUMN texts_custom INTEGER NOT NULL DEFAULT 0")
+
+
+def refresh_planned(root_id):
+    """A moment's title / caption / hashtags changed: planned and failed posts of it get the new text (posts you
+    changed by hand in the Social hub keep yours). The video itself is always the newest version at posting time."""
+    c = store.clip(root_id)
+    if not c:
+        return 0
+    root = store.family_root(c) or c
+    n = 0
+    for p in _rows("SELECT * FROM social_posts WHERE root_id=? AND status IN ('scheduled','failed') AND "
+                   "COALESCE(texts_custom,0)=0", (root["id"],)):
+        m = variant(meta_for(root, p["platform"]), p["platform"])
+        if (m["title"], m["caption"], m["hashtags"]) != (p["title"] or "", p["caption"] or "", p["hashtags"] or ""):
+            update_post(p["id"], title=m["title"], caption=m["caption"], hashtags=m["hashtags"])
+            n += 1
+    return n
+
+
 def _rows(q, args=()):
     with store.connect() as con:
         return [dict(r) for r in con.execute(q, args)]
