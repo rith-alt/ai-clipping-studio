@@ -1470,8 +1470,9 @@ def review_clip(cid):
 
 
 # ---------------- Social hub ----------------
-def social_redirect():
-    return f"http://127.0.0.1:{PORT}/api/social/oauth/callback"
+def social_redirects():
+    """Return address to register per platform (HTTPS page for Instagram/TikTok, this PC for YouTube)."""
+    return {k: social.redirect_for(k, PORT) for k in social.PLATFORMS if k != "test"}
 
 
 @app.get("/api/social")
@@ -1482,9 +1483,10 @@ def social_overview():
         ln.append({"id": r["id"], "title": r.get("title") or Path(r["path"]).stem, "streamer": r["streamer"],
                    "score": r.get("pw_score"), "thumb": f"/cardthumb/{r['id']}"})
     plat = {k: {"name": v, "color": social.COLORS[k], "steps": social.CONNECTORS[k].steps,
-                "needs_app": social.CONNECTORS[k].needs_app} for k, v in social.PLATFORMS.items()}
+                "needs_app": social.CONNECTORS[k].needs_app, "fields": social.CONNECTORS[k].fields,
+                "https": k in social.HTTPS_PLATFORMS} for k, v in social.PLATFORMS.items()}
     return ok(accounts=social.accounts(), settings=social.settings(), platforms=plat, line=ln, tagsets=social.tagsets(),
-              posts=social.posts(time.time() - 14 * 86400, time.time() + 60 * 86400), redirect=social_redirect(),
+              posts=social.posts(time.time() - 14 * 86400, time.time() + 60 * 86400), redirect=social_redirects(),
               autopilot=social.autopilot_sentence(),
               note=social_sched.note)
 
@@ -1492,7 +1494,17 @@ def social_overview():
 @app.post("/api/social/connect")
 def social_connect():
     d = body()
-    return ok(**social.start_connect(str(d.get("platform") or ""), str(d.get("app") or ""), social_redirect()))
+    return ok(**social.start_connect(str(d.get("platform") or ""), str(d.get("app") or ""), PORT))
+
+
+@app.post("/api/social/oauth/paste")
+def social_oauth_paste():
+    """The address copied from the HTTPS sign-in page, when the browser did not jump back to the studio by itself."""
+    g = social.parse_pasted(str(body().get("url") or ""))
+    if g.get("error"):
+        raise store.Bad(f"The sign-in was cancelled ({g.get('error_description') or g['error']}).")
+    aid = social.finish_connect(g["state"], g.get("code", ""), PORT)
+    return ok(account_id=aid)
 
 
 @app.get("/api/social/oauth/callback")
@@ -1501,7 +1513,7 @@ def social_callback():
     try:
         if request.args.get("error"):
             raise store.Bad(f"The sign-in was cancelled ({request.args.get('error')}).")
-        social.finish_connect(request.args.get("state", ""), request.args.get("code", ""), social_redirect())
+        social.finish_connect(request.args.get("state", ""), request.args.get("code", ""), PORT)
         msg, ok_ = "Connected! You can close this tab and go back to Clipping Studio.", True
     except store.Bad as e:
         msg, ok_ = str(e), False

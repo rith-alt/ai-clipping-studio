@@ -21,8 +21,22 @@ import store
 PLATFORMS = {"youtube": "YouTube Shorts", "tiktok": "TikTok", "instagram": "Instagram Reels", "test": "Test account (fake)"}
 COLORS = {"youtube": "#D47D78", "tiktok": "#83A68C", "instagram": "#C6A875", "test": "#A49B8E"}
 DEFAULTS = {"social_real_uploads": False, "social_pause_all": False, "social_late_hours": 6, "social_autopilot": False,
-            "social_autopilot_min": 75, "social_evergreen": False, "social_evergreen_days": 30, "social_boost": False}
+            "social_autopilot_min": 75, "social_evergreen": False, "social_evergreen_days": 30, "social_boost": False,
+            "social_https_redirect": "https://rith-alt.github.io/clipstudio-callback/"}
 MAX_TRIES = 5
+# Instagram and TikTok only accept HTTPS return addresses. The public page at social_https_redirect (repo
+# "clipstudio-callback", no secrets, stores nothing) passes the sign-in on to http://127.0.0.1:<port>/... on this PC.
+# The studio puts its port in the state ("cs<port>-<random>") and accepts each state once, for 15 minutes.
+HTTPS_PLATFORMS = {"instagram", "tiktok"}
+IG_VER = "v27.0"                   # Instagram Graph API version used in Meta's current docs (2026-11)
+
+
+def redirect_for(platform, port):
+    """The return address registered at the platform: HTTPS page for Instagram/TikTok, this PC for YouTube (Google
+    allows http://127.0.0.1 for 'Desktop app' clients)."""
+    if platform in HTTPS_PLATFORMS:
+        return str(store.get_setting("social_https_redirect", DEFAULTS["social_https_redirect"]))
+    return f"http://127.0.0.1:{port}/api/social/oauth/callback"
 
 
 def settings():
@@ -155,6 +169,8 @@ class Connector:
     platform = ""
     steps = []                     # numbered developer-setup steps (plain words)
     needs_app = True               # needs the owner's own developer key (client JSON / app id)
+    fields = []                    # [(json key, label)]: simple boxes in the wizard instead of a JSON key file
+    optional = set()               # field keys that may stay empty
 
     def auth_url(self, app, state, verifier, redirect):
         raise Fail("This platform is not ready yet.")
@@ -256,9 +272,10 @@ class TikTokConnector(Connector):
     platform = "tiktok"
     steps = ["Open developers.tiktok.com and log in > Manage apps > Connect an app.",
              "Add the products 'Login Kit' and 'Content Posting API'; scopes user.info.basic, video.upload, video.publish.",
-             "Redirect URI: copy the address shown below this list.",
-             "Copy the Client key and Client secret, paste them here as JSON: {\"client_key\": \"...\", \"client_secret\": \"...\"}.",
+             "Login Kit > Redirect URI (Web): paste the HTTPS address shown below this list (TikTok only accepts https).",
+             "Copy the Client key and Client secret into the two boxes below.",
              "Until TikTok approves your app, posts can only be private (TikTok's rule)."]
+    fields = [("client_key", "Client key"), ("client_secret", "Client secret")]
 
     def auth_url(self, app, state, verifier, redirect):
         q = {"client_key": app["client_key"], "response_type": "code", "scope": "user.info.basic,video.upload,video.publish",
@@ -291,44 +308,214 @@ class TikTokConnector(Connector):
 
 
 class InstagramConnector(Connector):
+    """Instagram Reels. Two Meta setups (the saved key remembers which: tok["api"]):
+    "fb" = Unified login (Instagram API with Facebook Login / Facebook Login for Business), graph.facebook.com.
+           Newer Meta apps only get this. Token: pasted from "Generate access tokens" (keys start with EAA), or a
+           sign-in through a Facebook Login for Business configuration (system-user key: never expires).
+           Direct file upload (upload_type=resumable + rupload.facebook.com) is documented for this setup.
+    "ig" = older apps with "API setup with Instagram login" (graph.instagram.com, keys start with IG): 60-day key,
+           refreshed by itself."""
     platform = "instagram"
-    steps = ["Your Instagram must be a Business or Creator account, linked to a Facebook Page.",
-             "Open developers.facebook.com > My Apps > Create app > type Business.",
-             "Add the product 'Instagram' (Instagram API with Instagram Login); permissions instagram_business_basic and instagram_business_content_publish.",
-             "Redirect URI: copy the address shown below this list.",
-             "Paste the app's id and secret here as JSON: {\"app_id\": \"...\", \"app_secret\": \"...\"}."]
+    steps = ["Your Instagram must be a professional account (Business or Creator): Instagram app > Settings > "
+             "Account type and tools > Switch to professional account. Connect it to your Facebook Page / business "
+             "portfolio if Meta asks.",
+             "developers.facebook.com > My Apps > your app > Use cases > the Instagram use case > Customize > "
+             "'API setup with Unified login'.",
+             "Permissions: make sure instagram_basic and instagram_content_publish are added (press Add if not).",
+             "Your Instagram must have the Instagram Tester role (App roles > Roles) and accept it in Instagram: "
+             "Settings > Website permissions > Apps and websites > Tester invites.",
+             "EASIEST (your own account): in '2. Generate access tokens' press Generate token next to your Instagram, "
+             "copy the long key, paste it in the 'Access token' box below and press Connect. Done: skip the rest.",
+             "Sign-in instead (for other accounts): left menu Facebook Login for Business > Configurations > Create "
+             "configuration. Login variation: General. Token: System-user access token, expires: Never. Assets: "
+             "Instagram account. Permissions: instagram_basic, instagram_content_publish. Create, then copy the "
+             "Configuration ID into its box below.",
+             "Facebook Login for Business > Settings > Valid OAuth Redirect URIs: paste the HTTPS address shown below "
+             "this list > Save changes.",
+             "App settings > Basic: copy App ID and App secret (press Show) into their boxes below, then press Connect.",
+             "Older apps that still show 'API setup with Instagram login': put the Instagram app ID + Instagram app "
+             "secret in the App ID / App secret boxes and leave Configuration ID empty.",
+             "Your own account works without App Review. Up to 100 posts a day (Instagram's limit)."]
+    fields = [("access_token", "Access token (from '2. Generate access tokens')"),
+              ("ig_user_id", "Instagram account ID (optional, found by itself)"),
+              ("app_id", "App ID (only for sign-in)"), ("app_secret", "App secret (only for sign-in)"),
+              ("config_id", "Configuration ID (only for sign-in)")]
+    optional = {"ig_user_id", "config_id"}
+    G = "https://graph.instagram.com"
+    F = "https://graph.facebook.com"
+
+    # ---------------------------------------------------------------- which setup
+    @staticmethod
+    def kind(tok_or_key):
+        k = tok_or_key.get("api") if isinstance(tok_or_key, dict) else None
+        if k:
+            return k
+        at = tok_or_key.get("access_token", "") if isinstance(tok_or_key, dict) else str(tok_or_key or "")
+        return "ig" if at.startswith("IG") else "fb"
 
     def auth_url(self, app, state, verifier, redirect):
+        if app.get("config_id"):            # Unified login: Facebook Login for Business with a configuration
+            q = {"client_id": app["app_id"], "redirect_uri": redirect, "state": state, "config_id": app["config_id"],
+                 "response_type": "code", "override_default_response_type": "true"}
+            return f"https://www.facebook.com/{IG_VER}/dialog/oauth?" + urllib.parse.urlencode(q)
         q = {"client_id": app["app_id"], "redirect_uri": redirect, "response_type": "code", "state": state,
              "scope": "instagram_business_basic,instagram_business_content_publish"}
         return "https://www.instagram.com/oauth/authorize?" + urllib.parse.urlencode(q)
 
-    def exchange(self, app, code, verifier, redirect):
-        st, _, j = http("POST", "https://api.instagram.com/oauth/access_token", {"client_id": app["app_id"],
-                        "client_secret": app["app_secret"], "grant_type": "authorization_code", "redirect_uri": redirect, "code": code})
-        if st != 200 or "access_token" not in j:
-            raise Fail(f"Instagram did not give a sign-in key ({_err(j) or st}).")
-        return j, "Instagram account", str(j.get("user_id", ""))
+    # ---------------------------------------------------------------- Unified login (graph.facebook.com)
+    def _fb(self, path, at, **q):
+        q["access_token"] = at
+        return http("GET", f"{self.F}/{IG_VER}/{path}?" + urllib.parse.urlencode(q))
 
+    def _fb_account(self, at, ig_id=""):
+        """Find the Instagram professional account this key can post to: (ig user id, username)."""
+        if ig_id:
+            st, _, j = self._fb(ig_id, at, fields="id,username")
+            if st == 200 and isinstance(j, dict) and j.get("id"):
+                return str(j["id"]), j.get("username", "")
+        st, _, j = self._fb("me/accounts", at, fields="name,instagram_business_account{id,username}", limit="100")
+        if st == 200 and isinstance(j, dict):
+            for p in j.get("data") or []:
+                ib = p.get("instagram_business_account") or {}
+                if ib.get("id"):
+                    return str(ib["id"]), ib.get("username", "")
+        st2, _, j2 = self._fb("me", at, fields="id,username")    # some keys belong to the Instagram account itself
+        if st2 == 200 and isinstance(j2, dict) and j2.get("id") and j2.get("username"):
+            return str(j2["id"]), j2["username"]
+        why = _err(j) or _err(j2) or st
+        raise Fail("Meta accepted no Instagram account for this key"
+                   + (f" ({why})" if why and why != 200 else "") + ". Check that the Instagram is a professional "
+                   "account with the Instagram Tester role, then generate the token again. If it still fails, paste "
+                   "the Instagram account ID too.")
+
+    def _fb_expiry(self, at, app):
+        """When the key runs out (0 = never; None = unknown). Asks Meta's debug_token."""
+        owner = f"{app['app_id']}|{app['app_secret']}" if app.get("app_id") and app.get("app_secret") else at
+        st, _, j = http("GET", f"{self.F}/{IG_VER}/debug_token?" + urllib.parse.urlencode(
+            {"input_token": at, "access_token": owner}))
+        d = (j or {}).get("data") if isinstance(j, dict) else None
+        if st != 200 or not isinstance(d, dict):
+            return None
+        if d.get("is_valid") is False:
+            raise Fail("Meta says this key is not valid (expired or cancelled). Generate a new one.")
+        return int(d.get("expires_at") or 0)
+
+    def _fb_finish(self, at, app):
+        app = app or {}
+        exp = self._fb_expiry(at, app)
+        if exp and exp - now() < 3 * 86400 and app.get("app_id") and app.get("app_secret"):
+            st, _, j = http("GET", f"{self.F}/{IG_VER}/oauth/access_token?" + urllib.parse.urlencode(
+                {"grant_type": "fb_exchange_token", "client_id": app["app_id"], "client_secret": app["app_secret"],
+                 "fb_exchange_token": at}))                      # short key -> 60-day key
+            if st == 200 and (j or {}).get("access_token"):
+                at = j["access_token"]
+                exp = now() + int(j["expires_in"]) if j.get("expires_in") else self._fb_expiry(at, app)
+        uid, uname = self._fb_account(at, str(app.get("ig_user_id") or "").strip())
+        tok = {"api": "fb", "access_token": at, "user_id": uid, "got_at": now(), "expires_at": exp}
+        return tok, (f"@{uname}" if uname else "Instagram account"), uid
+
+    # ---------------------------------------------------------------- older apps: Instagram login (graph.instagram.com)
+    def _me(self, at):
+        st, _, j = http("GET", f"{self.G}/{IG_VER}/me?" + urllib.parse.urlencode(
+            {"fields": "user_id,username,account_type", "access_token": at}))
+        if st != 200 or not isinstance(j, dict) or not (j.get("user_id") or j.get("id")):
+            raise Fail(f"Instagram did not accept the key ({_err(j) or st}).")
+        if str(j.get("account_type", "")).upper() not in ("", "BUSINESS", "MEDIA_CREATOR"):
+            raise Fail("This Instagram account is a personal account. Switch it to a professional account (Business "
+                       "or Creator) in the Instagram app first.")
+        return j
+
+    def _finish(self, tok):
+        tok["api"] = "ig"
+        me = self._me(tok["access_token"])
+        tok["user_id"] = str(me.get("user_id") or me.get("id"))
+        name = f"@{me['username']}" if me.get("username") else "Instagram account"
+        return tok, name, tok["user_id"]
+
+    # ---------------------------------------------------------------- connecting
+    def exchange(self, app, code, verifier, redirect):
+        if app.get("config_id"):
+            st, _, j = http("GET", f"{self.F}/{IG_VER}/oauth/access_token?" + urllib.parse.urlencode(
+                {"client_id": app["app_id"], "client_secret": app["app_secret"], "redirect_uri": redirect, "code": code}))
+            if st != 200 or not isinstance(j, dict) or "access_token" not in j:
+                raise Fail(f"Meta did not give a sign-in key ({_err(j) or st}).")
+            return self._fb_finish(j["access_token"], app)
+        st, _, j = http("POST", "https://api.instagram.com/oauth/access_token", {"client_id": app["app_id"],
+                        "client_secret": app["app_secret"], "grant_type": "authorization_code", "redirect_uri": redirect,
+                        "code": code})
+        if isinstance(j, dict) and isinstance(j.get("data"), list) and j["data"]:
+            j = j["data"][0]                                  # newer answer shape: {"data": [{...}]}
+        if st != 200 or not isinstance(j, dict) or "access_token" not in j:
+            raise Fail(f"Instagram did not give a sign-in key ({_err(j) or st}).")
+        st, _, lj = http("GET", f"{self.G}/access_token?" + urllib.parse.urlencode(
+            {"grant_type": "ig_exchange_token", "client_secret": app["app_secret"], "access_token": j["access_token"]}))
+        if st != 200 or "access_token" not in (lj or {}):
+            raise Fail(f"Instagram did not give a 60-day key ({_err(lj) or st}).")
+        return self._finish({"access_token": lj["access_token"], "got_at": now(),
+                             "expires_at": now() + int(lj.get("expires_in", 5184000))})
+
+    def from_token(self, token, app=None):
+        """A pasted key from the App Dashboard ('Generate access tokens'). EAA... = Unified login, IG... = older setup."""
+        token = token.strip()
+        if self.kind(token) == "ig":
+            return self._finish({"access_token": token, "got_at": now(), "expires_at": now() + 59 * 86400})
+        return self._fb_finish(token, app)
+
+    def access(self, acc):
+        tok = secret_of(acc, "token") or {}
+        if not tok.get("access_token"):
+            raise Fail("No Instagram key saved. Connect the account again.")
+        exp = tok.get("expires_at")
+        if exp and exp < now():
+            raise Fail("The Instagram key ran out. Generate a new token (or sign in again) and connect the account again.")
+        if self.kind(tok) == "ig" and exp and exp - now() < 7 * 86400 and now() - tok.get("got_at", 0) > 86400:
+            st, _, j = http("GET", f"{self.G}/refresh_access_token?" + urllib.parse.urlencode(
+                {"grant_type": "ig_refresh_token", "access_token": tok["access_token"]}))
+            if st == 200 and (j or {}).get("access_token"):
+                tok.update(access_token=j["access_token"], got_at=now(),
+                           expires_at=now() + int(j.get("expires_in", 5184000)))
+                save_account(acc["platform"], acc["name"], acc["handle"], tok, aid=acc["id"])
+        return tok
+
+    def check(self, acc):
+        """Test connection: the key still works and still reaches the Instagram account."""
+        tok = self.access(acc)
+        if self.kind(tok) == "ig":
+            self._me(tok["access_token"])
+        else:
+            self._fb_account(tok["access_token"], tok.get("user_id", ""))
+
+    # ---------------------------------------------------------------- posting a Reel (direct upload from this PC)
     def upload(self, acc, file, meta):
-        tok = secret_of(acc, "token")
+        tok = self.access(acc)
         uid, at = tok.get("user_id"), tok["access_token"]
-        st, _, j = http("POST", f"https://graph.instagram.com/v21.0/{uid}/media",
+        host = self.F if self.kind(tok) == "fb" else self.G
+        st, _, j = http("POST", f"{host}/{IG_VER}/{uid}/media",
                         {"media_type": "REELS", "upload_type": "resumable", "caption": meta["caption"][:2200], "access_token": at})
         cid, uri = (j or {}).get("id"), (j or {}).get("uri")
-        if st != 200 or not cid or not uri:
+        if st != 200 or not cid:
             raise Fail(f"Instagram refused the upload ({_err(j) or st}).")
+        if not uri:
+            raise Fail("Instagram did not give a direct-upload address for this login type, so the video could not be "
+                       "sent from this PC. Nothing was posted.")
         data = Path(file).read_bytes()
         st, _, _ = http("POST", uri, raw=data, timeout=900, headers={"Authorization": f"OAuth {at}", "offset": "0",
                                                                       "file_size": str(len(data))})
         if st != 200:
             raise Fail(f"The Instagram upload did not finish ({st}). It will be tried again.")
+        status = ""
         for _ in range(30):                                   # Instagram processes the video, then it can be published
-            s2, _, j2 = http("GET", f"https://graph.instagram.com/v21.0/{cid}?fields=status_code&access_token={at}")
-            if (j2 or {}).get("status_code") == "FINISHED":
+            s2, _, j2 = http("GET", f"{host}/{IG_VER}/{cid}?" + urllib.parse.urlencode(
+                {"fields": "status_code", "access_token": at}))
+            status = (j2 or {}).get("status_code", "") if isinstance(j2, dict) else ""
+            if status in ("FINISHED", "ERROR", "EXPIRED", "PUBLISHED"):
                 break
             time.sleep(10)
-        st, _, j = http("POST", f"https://graph.instagram.com/v21.0/{uid}/media_publish", {"creation_id": cid, "access_token": at})
+        if status in ("ERROR", "EXPIRED"):
+            raise Fail(f"Instagram could not process the video ({status}). It will be tried again.")
+        if status != "FINISHED" and status != "PUBLISHED":
+            raise Fail("Instagram took too long to process the video. It will be tried again.")
+        st, _, j = http("POST", f"{host}/{IG_VER}/{uid}/media_publish", {"creation_id": cid, "access_token": at})
         if st != 200 or "id" not in j:
             raise Fail(f"Instagram did not publish the Reel ({_err(j) or st}). It will be tried again.")
         return {"remote_id": j["id"], "url": ""}
@@ -345,8 +532,9 @@ CONNECTORS = {c.platform: c() for c in (YouTubeConnector, TikTokConnector, Insta
 
 
 # ---------------------------------------------------------------- connecting accounts
-def start_connect(platform, app_text, redirect):
+def start_connect(platform, app_text, port):
     con = CONNECTORS.get(platform)
+    redirect = redirect_for(platform, port)
     if not con:
         raise store.Bad("Unknown platform.")
     if platform == "test":
@@ -356,7 +544,24 @@ def start_connect(platform, app_text, redirect):
         app = json.loads(app_text or "")
     except ValueError:
         raise store.Bad("That does not look like the developer key file (JSON). Choose the downloaded file or paste its text.")
-    state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+    if not isinstance(app, dict):
+        raise store.Bad("The developer key is missing a field. Follow the steps again.")
+    app = {k: (v.strip() if isinstance(v, str) else v) for k, v in app.items() if v not in ("", None)}
+    if platform == "instagram" and app.get("access_token"):
+        try:                                      # key from 'Generate access tokens': no sign-in page needed
+            tok, name, handle = con.from_token(app["access_token"], app)
+        except Fail as e:
+            raise store.Bad(str(e))
+        keep = {k: v for k, v in app.items() if k != "access_token"}
+        old = _rows("SELECT * FROM social_accounts WHERE platform=? AND handle=?", (platform, handle))
+        return {"done": True, "account_id": save_account(platform, name, handle, tok, keep or None,
+                                                         aid=old[0]["id"] if old else None)}
+    missing = [label for k, label in con.fields if k != "access_token" and k not in con.optional and not app.get(k)]
+    if platform == "instagram" and missing:
+        raise store.Bad("Paste the Access token (easiest), or fill in App ID and App secret to sign in.")
+    if con.fields and missing:
+        raise store.Bad("Please fill in: " + ", ".join(missing) + ".")
+    state, verifier = f"cs{int(port)}-{secrets.token_urlsafe(24)}", secrets.token_urlsafe(48)
     try:
         url = con.auth_url(app, state, verifier, redirect)
     except (KeyError, TypeError):
@@ -366,7 +571,10 @@ def start_connect(platform, app_text, redirect):
     return {"done": False, "url": url}
 
 
-def finish_connect(state, code, redirect):
+def finish_connect(state, code, port):
+    code = (code or "").split("#")[0].strip()        # Instagram adds "#_" to the address: not part of the code
+    if not code:
+        raise store.Bad("The sign-in did not return a code. Start 'Connect' again.")
     r = _rows("SELECT * FROM social_oauth WHERE state=? AND created>?", (state, now() - 900))
     if not r:
         raise store.Bad("This sign-in link is old or unknown. Start 'Connect' again.")
@@ -375,11 +583,20 @@ def finish_connect(state, code, redirect):
         c.execute("DELETE FROM social_oauth WHERE state=?", (state,))
     app = json.loads(unprotect(r["app"]))
     try:
-        tok, name, handle = CONNECTORS[r["platform"]].exchange(app, code, r["verifier"], redirect)
+        tok, name, handle = CONNECTORS[r["platform"]].exchange(app, code, r["verifier"], redirect_for(r["platform"], port))
     except Fail as e:
         raise store.Bad(str(e))
     old = [a for a in _rows("SELECT * FROM social_accounts WHERE platform=? AND handle=?", (r["platform"], handle))]
     return save_account(r["platform"], name, handle, tok, app, aid=old[0]["id"] if old else None)
+
+
+def parse_pasted(url):
+    """The address pasted from the HTTPS return page (if the browser did not jump back by itself): {state, code, error}."""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit((url or "").strip()).query)
+    g = {k: (v[0] if v else "") for k, v in q.items()}
+    if not g.get("state"):
+        raise store.Bad("That address has no sign-in in it. Copy the whole address from the sign-in page.")
+    return g
 
 
 def disconnect(aid):
@@ -397,6 +614,8 @@ def test_connection(aid):
     try:
         if a["platform"] == "youtube":
             CONNECTORS["youtube"].access(a)
+        elif a["platform"] == "instagram":
+            CONNECTORS["instagram"].check(a)
         else:
             secret_of(a, "token")
     except (Fail, store.Bad) as e:

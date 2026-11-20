@@ -1172,8 +1172,12 @@ function shwRender() {
   $("#shwPlat").innerHTML = Object.entries(P).map(([k, p]) => `<button type="button" data-v="${k}" class="${k === shwPlat ? "on" : ""}">${esc(p.name)}</button>`).join("");
   $$("#shwPlat button").forEach((b) => (b.onclick = () => { shwPlat = b.dataset.v; shwRender(); }));
   $("#shwSteps").innerHTML = P[shwPlat].steps.map((s) => `<li>${esc(s)}</li>`).join("");
-  $("#shwKey").classList.toggle("hidden", !P[shwPlat].needs_app);
-  $("#shwRedirect").innerHTML = P[shwPlat].needs_app ? `Redirect address (if asked): <code>${esc(SH.redirect)}</code>` : "";
+  const pf = P[shwPlat].fields || [];
+  $("#shwFields").innerHTML = pf.map(([k, label]) => `<label>${esc(label)} <input class="shwf" data-k="${esc(k)}" type="${/secret|token/.test(k) ? "password" : "text"}" autocomplete="off"></label>`).join("");
+  $("#shwKey").classList.toggle("hidden", !P[shwPlat].needs_app || pf.length > 0);
+  $("#shwPaste").classList.toggle("hidden", !P[shwPlat].https);
+  const red = (SH.redirect || {})[shwPlat] || "";
+  $("#shwRedirect").innerHTML = P[shwPlat].needs_app && red ? (P[shwPlat].https ? `HTTPS redirect address to register: <code>${esc(red)}</code>` : `Redirect address (if asked): <code>${esc(red)}</code>`) : "";
   $("#shwGo").textContent = P[shwPlat].needs_app ? "Connect (opens your browser)" : "Add test account"; $("#shwMsg").textContent = "";
 }
 $("#shAdd").onclick = () => { shwRender(); $("#shWizard").classList.remove("hidden"); };
@@ -1181,10 +1185,20 @@ $("#shwClose").onclick = () => { $("#shWizard").classList.add("hidden"); loadSoc
 $("#shwFile").onchange = async () => { const f = $("#shwFile").files[0]; if (f) $("#shwApp").value = await f.text(); };
 $("#shwGo").onclick = async () => {
   try {
-    const r = await api("/api/social/connect", { method: "POST", body: { platform: shwPlat, app: $("#shwApp").value } });
-    if (r.done) { $("#shWizard").classList.add("hidden"); toast("Test account added."); loadSocial(); return; }
+    const pf = SH.platforms[shwPlat].fields || [];
+    let appText = $("#shwApp").value;
+    if (pf.length) { const o = {}; $$("#shwFields .shwf").forEach((i) => { if (i.value.trim()) o[i.dataset.k] = i.value.trim(); }); appText = JSON.stringify(o); }
+    const r = await api("/api/social/connect", { method: "POST", body: { platform: shwPlat, app: appText } });
+    if (r.done) { $("#shWizard").classList.add("hidden"); toast(shwPlat === "test" ? "Test account added." : "Account connected."); loadSocial(); return; }
     window.open(r.url, "_blank", "noopener");
     $("#shwMsg").className = "small"; $("#shwMsg").textContent = "Sign in in the browser window that opened. Then come back and close this window.";
+  } catch (err) { $("#shwMsg").className = "err small"; $("#shwMsg").textContent = err.message; }
+};
+
+$("#shwPasteGo").onclick = async () => {
+  try {
+    await api("/api/social/oauth/paste", { method: "POST", body: { url: $("#shwPasteUrl").value } });
+    $("#shWizard").classList.add("hidden"); toast("Account connected."); loadSocial();
   } catch (err) { $("#shwMsg").className = "err small"; $("#shwMsg").textContent = err.message; }
 };
 
