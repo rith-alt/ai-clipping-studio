@@ -147,7 +147,9 @@ function go(p) {
   if (p === "system") { loadSystem(); timers.sys = setInterval(loadSystem, 3000); }
   clearInterval(timers.home);
   if (p !== "home") homeSeen = null;          // the "new clip" notice compares only while Home stays open
-  if (p === "home") { loadHome(true); timers.home = setInterval(() => loadHome(false), 5000); }
+  clearInterval(timers.cc);
+  if (p === "home") { loadHome(true); timers.home = setInterval(() => loadHome(false), 5000);
+    if (typeof loadCC === "function") { loadCC(); timers.cc = setInterval(loadCC, 8000); } }
   if (p === "posting") loadPosting();
   if (p === "social") loadSocial();
   if (p === "tools") { $("#toolsSlot").appendChild($("#doctorCard")); loadDoctor(); }
@@ -314,9 +316,9 @@ $("#lbForm").addEventListener("submit", (e) => { e.preventDefault(); lbCheck(); 
 $("#lbText").addEventListener("paste", () => setTimeout(lbCheck, 50));
 function openLinkBox() { go("streamers"); setTimeout(() => { $("#lbText").focus(); $("#lbText").scrollIntoView({ block: "center" }); }, 250); }
 
-// ---------- themes (Noir default, Midnight, Warm Studio): remembered in this browser ----------
+// ---------- looks (Signal Noir default = lime, Signal Cyan): remembered in this browser; old "warm" -> Signal Noir ----------
 function applyTheme(t) {
-  t = ["noir", "midnight", "warm"].includes(t) ? t : "noir";
+  t = ["noir", "midnight"].includes(t) ? t : "noir";
   document.documentElement.dataset.theme = t;
   $$(".themebtn").forEach((b) => { b.classList.toggle("on", b.dataset.themePick === t); b.setAttribute("aria-checked", String(b.dataset.themePick === t)); });
   try { localStorage.setItem("cs_theme", t); } catch {}
@@ -377,6 +379,7 @@ async function statusTick() {
       $("#sbLoad").className = "sbitem load-" + d.load.level; $("#sbLoad").title = d.load.text; }
     setCount($("#navReviewCount"), d.needs_review); setCount($("#tabReviewCount"), d.needs_review);
     noteCheck(d);
+    if (typeof bellUpdate === "function") bellUpdate(d);
   } catch {}
 }
 setInterval(() => { if (CSRF) statusTick(); }, 15000);
@@ -503,7 +506,7 @@ function edWave() {
   const w = Math.min(16000, Math.round(t2x(ed.dur) - t2x(0))), h = cv.clientHeight || 48;
   cv.width = w; cv.height = h; cv.style.width = `${w}px`;
   const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement);
-  g.clearRect(0, 0, w, h); g.fillStyle = css.getPropertyValue("--stone").trim() || "#A49B8E"; g.globalAlpha = .55;
+  g.clearRect(0, 0, w, h); g.fillStyle = css.getPropertyValue("--cyan").trim() || "#38D9F5"; g.globalAlpha = .55;
   const n = ed.peaks.length;
   for (let x = 0; x < w; x += 2) { const p = ed.peaks[Math.floor(x / w * n)] || 0; const bh = Math.max(1, p * (h - 4)); g.fillRect(x, (h - bh) / 2, 1.4, bh); }
 }
@@ -643,7 +646,7 @@ function edInspector(c, d) {
     <p class="muted small">Picking a layout makes a new version (the old one is kept).</p>
     <h3 class="insp-h">Effects</h3><div id="edFx" class="fxlist"></div>
     <h3 class="insp-h">Trim</h3>
-    <p class="muted small">Drag the gold handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10).</p>
+    <p class="muted small">Drag the lime handles, or press <kbd>I</kbd> / <kbd>O</kbd> at the playhead. Arrow keys move one frame (Shift: 10).</p>
     <div class="insp-acts">${ls.k === "new" ? '<button id="edPost" class="btn" type="button">Post it</button><button id="edSkip" class="btn ghost" type="button">Skip</button>' : ""}
       <button id="edExport" class="btn" type="button">Export…</button></div>
     <h3 class="insp-h">History</h3><ol id="edHist" class="hist" aria-label="Undo history"></ol>`;
@@ -723,7 +726,7 @@ function palActions() {
     { label: "Keyboard shortcuts", hint: "?", run: () => openKeys() },
     { label: "Start the guided tour", hint: "Help", run: () => (typeof startTour === "function" ? startTour() : null) },
     { label: "Open the welcome guide", hint: "Help", run: () => openWelcome() });
-  for (const [t, n] of [["noir", "Noir"], ["midnight", "Midnight"], ["warm", "Warm Studio"]]) acts.push({ label: `Theme: ${n}`, hint: "Look", run: () => applyTheme(t) });
+  for (const [t, n] of [["noir", "Signal Noir"], ["midnight", "Signal Cyan"]]) acts.push({ label: `Theme: ${n}`, hint: "Look", run: () => applyTheme(t) });
   for (const t of ["general", "clips", "captions", "posting", "updates", "advanced"]) acts.push({ label: `Settings: ${t[0].toUpperCase() + t.slice(1)}`, hint: "Settings", run: () => { go("settings"); setTab(t); } });
   for (const c of libClips.filter((x) => !x.merged_into).slice(0, 400)) acts.push({ label: c.title || c.name, hint: `Clip · ${c.display || c.streamer || ""}`, run: () => openEditor(c.id), clip: true });
   return acts;
@@ -1147,7 +1150,8 @@ let homeSeen = null;
 async function loadHome(first) {
   let d;
   try { d = await api("/api/home"); } catch (err) {
-    if (first) { $("#homeLoading").classList.remove("hidden"); $("#homeLoading").innerHTML = `<p class="err">Could not load the Home page: ${esc(err.message)}</p><p class="muted">Check that the studio window is still open, then press Try again.</p><button class="btn primary" type="button" id="homeRetry">Try again</button>`; $("#homeRetry").onclick = () => loadHome(true); }
+    if (first) { $("#homeLoading").classList.remove("hidden"); $("#homeLoading").innerHTML = `<p class="err">Could not load the Command Center: ${esc(err.message)}</p><p class="muted">Check that the studio window is still open, then press Try again.</p><button class="btn primary" type="button" id="homeRetry">Try again</button>`; $("#homeRetry").onclick = () => loadHome(true); }
+    if (typeof ccOffline === "function") ccOffline();
     return;
   }
   $("#homeLoading").classList.add("hidden"); $("#homeBody").classList.remove("hidden");
@@ -1185,6 +1189,7 @@ async function loadHome(first) {
     <div class="autorow">${onoff(d.auto_live)}<div><b>Live clipping</b><p class="muted small">Records streamers while they are live and cuts a clip when chat gets excited.</p></div><button class="btn small" type="button" data-fix="live">Open</button></div>
     <div class="autorow">${onoff(d.auto_past)}<div><b>Past streams</b><p class="muted small">After a stream ends, finds the best moments in it (a past stream is also called a VOD).</p></div><button class="btn small" type="button" data-fix="autovod">Open</button></div>`;
   $$("#homeAuto [data-fix]").forEach((b) => (b.onclick = () => go(b.dataset.fix)));
+  if (typeof ccFromHome === "function") ccFromHome(d);
 }
 async function homeFix(f, btn) {
   if (f.action === "rerender") {
@@ -1792,8 +1797,8 @@ function lenBox(c) {
   const len = c.start != null && c.end != null ? `${(c.end - c.start).toFixed(1)} s of source` : "";
   return `<details class="small lenbox"><summary>${esc(head)}: ${c.duration != null ? c.duration.toFixed(1) + " s" : "N/A"}${len ? " (" + esc(len) + ")" : ""} (why)</summary>
     ${sl ? `<p>${esc(sl.reason || "")}</p>${sl.speech ? `<p class="muted">${esc(sl.speech)}</p>` : ""}${sl.trimmed_to_max ? '<p class="warn-text">Trimmed to the maximum length.</p>' : ""}` : '<p class="muted">Made before smart length existed.</p>'}
-    ${c.variant !== "captions" ? `<div class="row tight recut"><label class="inline">Start <input class="rcA" type="number" step="0.5" value="0" style="width:5em"> s</label>
-      <label class="inline">End <input class="rcB" type="number" step="0.5" value="${c.start != null && c.end != null ? (c.end - c.start).toFixed(1) : 30}" style="width:5em"> s</label>
+    ${c.variant !== "captions" ? `<div class="row tight recut"><label class="inline">Start <input class="rcA" type="number" step="0.5" value="0" data-wem="5"> s</label>
+      <label class="inline">End <input class="rcB" type="number" step="0.5" value="${c.start != null && c.end != null ? (c.end - c.start).toFixed(1) : 30}" data-wem="5"> s</label>
       <button class="btn small rcGo" type="button" title="Makes a NEW version with your start/end (seconds from this clip's current start; negative = earlier). The old one is kept.">Re-cut</button></div>
       <p class="muted">Seconds from this clip's current start (negative = earlier). New version, the old one is kept.</p>` : ""}
   </details>`;
@@ -2157,7 +2162,7 @@ const stateBadge = (st) => BADGES[st] || `<span class="badge">${esc(st)}</span>`
 const clockT = (t) => (t ? new Date(t * 1000).toLocaleTimeString() : "N/A");
 const dateT = (t) => (t ? new Date(t * 1000).toLocaleString() : "N/A");
 const durT = (s) => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`; };
-let feedKey = "";
+let feedKey = "", lastLiveFeed = [];
 
 async function loadLive() {
   const d = await api("/api/live").catch((e) => { toast(e.message, true); return null; });
@@ -2178,7 +2183,10 @@ async function loadLive() {
   renderNet(d.net, d.chat);
   renderRecovery(d.recovery, d.gaps);
   $("#liveWarn").innerHTML = d.warnings.slice(-3).reverse().map((w) => `<div class="warn">${clockT(w.t)}: ${esc(w.msg)}</div>`).join("");
-  $("#liveGrid").innerHTML = d.streamers.map(liveCard).join("") || '<p class="muted">No streamers. Add them on the Streamers page.</p>';
+  lastLiveFeed = d.feed;
+  const openDet = new Set($$("#liveGrid .lcard details[open]").map((x) => x.closest(".lcard").dataset.slot + ":" + x.dataset.k));   // keep open panels open
+  $("#liveGrid").innerHTML = d.streamers.map(liveCard).join("") || `<div class="empty">${emptyArt("people")}<p>No streamers. Add them on the Streamers page.</p></div>`;
+  $$("#liveGrid .lcard details").forEach((x) => { if (openDet.has(x.closest(".lcard").dataset.slot + ":" + x.dataset.k)) x.open = true; });
   renderAuto(d.auto);
 
   const ids = d.feed.map((c) => c.id).join(",");
@@ -2194,13 +2202,7 @@ async function loadLive() {
       v.controls = true; v.autoplay = true; v.src = `/media/${ph.dataset.id}`; ph.replaceWith(v);
     }));
   }
-  $("#liveEvents").innerHTML = d.events.length
-    ? `<table><thead><tr><th>Time</th><th>Streamer</th><th>Messages</th><th>x normal</th><th>Top chat words</th><th>Hook used</th><th>Result</th></tr></thead><tbody>${
-      d.events.map((e) => `<tr><td>${clockT(e.t)}</td><td>${esc(e.streamer)}</td><td>${e.msgs} (${e.users} chatters)</td><td>${e.x ?? "N/A"}</td>
-        <td class="small">${(e.top || []).slice(0, 5).map(([w, n]) => `${esc(w)}(${n})`).join(", ")}</td>
-        <td class="small">${esc(((e.hooks || [])[0] || {}).text || "")}</td>
-        <td class="small">${esc(e.status)}${e.message ? ": " + esc(e.message) : ""}</td></tr>`).join("")}</tbody></table>`
-    : '<p class="muted">No events yet. Chat needs about 2 minutes of history before an event can fire.</p>';
+  if (typeof snLive === "function") snLive(d);
 }
 
 function renderNet(n, ch) {
@@ -2256,7 +2258,7 @@ $("#autoSwitch").addEventListener("change", async (e) => {
   setTimeout(loadLive, 1500);
 });
 
-function liveCard(s) {
+function liveCard(s) {                               // Signal Noir channel monitor (all old fields kept under "Technical details")
   const c = s.chat, le = s.last_event, r = s.rules || {};
   const chat = !c ? "N/A (no chat counted yet)" : `${c.n} msgs (${c.users} chatters)`;
   const normal = !c ? "N/A" : c.warm ? `${c.base} msgs / 10 s (median of the last 5 min)` : `learning (${c.hist ?? 0} of 12 buckets)`;
@@ -2265,11 +2267,33 @@ function liveCard(s) {
   const buttons = s.running
     ? `<button class="btn small lclip" ${s.state === "recording" ? "" : "disabled"} title="Cut the last seconds now">Clip now</button><button class="btn small danger lstop">Stop</button>`
     : `<button class="btn small primary lstart" ${s.permission ? "" : "disabled"}>Start</button>`;
-  return `<div class="card lcard ${s.state === "recording" ? "rec" : ""}" data-slot="${s.slot}">
-    <div class="top"><span class="name">${esc(s.username)}${s.auto ? ' <span class="tag done">AUTO</span>' : ""}</span>${stateBadge(s.state)}</div>
+  const hot = c && c.x != null && r.threshold && c.x >= r.threshold;
+  const scanning = s.state === "recording";
+  const latest = (lastLiveFeed || []).find((x) => x.streamer === s.username && x.exists && !(window.snNoThumb && window.snNoThumb.has(x.id)));
+  return `<div class="card lcard mon st-${esc(s.state || "off")} ${scanning ? "live-rec" : ""}" data-slot="${s.slot}">
+    <div class="mon-h"><span class="light" aria-hidden="true"></span><span class="name">${esc(s.username)}</span>${s.auto ? '<span class="tag done">AUTO</span>' : ""}<span class="sp"></span>${stateBadge(s.state)}</div>
     ${s.permission ? "" : '<p class="err small">Permission not confirmed (Streamers page). Cannot start.</p>'}
+    <div class="mon-screen ${scanning ? "scan" : ""} ${hot ? "hot" : ""}" data-css="--scan-delay:-${((Date.now() % 2600) / 1000).toFixed(2)}s">
+      <div class="mon-reads">
+        <div class="mread"><b class="mono">${xn}</b><span>x normal</span></div>
+        <div class="mread"><b class="mono">${c ? c.n : "N/A"}</b><span>msgs / 10 s</span></div>
+        <div class="mread"><b class="mono">${r.threshold ? r.threshold + "x" : "N/A"}</b><span>clip at</span></div>
+        ${latest ? `<img class="mon-thumb" alt="Latest clip" title="Latest clip ${esc(clockT(latest.moment))}" loading="lazy" src="/cardthumb/${latest.id}">` : ""}
+      </div>
+      ${s.running ? `<div class="spk" data-u="${esc(s.username)}"></div>` : '<div class="spk"><p class="spark-empty small">Not running: chat is not being watched.</p></div>'}
+      <p class="mon-title small">${s.title ? esc(s.title) + (s.category ? ` <span class="muted">· ${esc(s.category)}</span>` : "") : '<span class="muted">No stream title</span>'}</p>
+    </div>
+    <div class="mon-stats">
+      <span><small>Status</small>${esc(s.detail || (s.running ? "" : "Not started"))}${s.next_try ? ` <span class="muted">(next try ${clockT(s.next_try)})</span>` : ""}</span>
+      <span><small>Clips made</small><b class="mono">${s.clips_made}</b></span>
+      <span><small>Recorded</small><b class="mono">${s.session_size != null ? gb(s.session_size) : "N/A"}</b></span>
+    </div>
+    ${s.gave_up ? `<p class="err small"><b>${esc(s.gave_up)}</b></p>` : ""}
+    ${s.running ? `<div class="why"><span class="ai-tag mono">DETECTOR</span> <b>Why no clip right now:</b> ${esc(s.reason || "N/A")}</div>` : ""}
+    ${s.manual_stop ? '<p class="muted small">You stopped this one, so Auto mode leaves it alone until Auto is switched off and on again.</p>' : ""}
+    <details class="mon-more" data-k="more"><summary>Technical details</summary>
     <dl>
-      <dt>Status</dt><dd>${esc(s.detail || (s.running ? "" : "Not started"))}${s.next_try ? ` <span class="muted small">(next try ${clockT(s.next_try)})</span>` : ""}</dd>
+      <dt>Status</dt><dd>${esc(s.detail || (s.running ? "" : "Not started"))}</dd>
       ${s.last_data ? `<dt>Last video received</dt><dd>${clockT(s.last_data)}</dd>` : ""}
       ${s.restarts ? `<dt>Auto restarts</dt><dd>${s.restarts} in the last 30 min (limit 6)</dd>` : ""}
       <dt>Stream</dt><dd>${s.title ? esc(s.title) + (s.category ? " · " + esc(s.category) : "") : "N/A"}</dd>
@@ -2284,11 +2308,8 @@ function liveCard(s) {
       <dt>Last event</dt><dd>${ev}</dd>
       <dt>Clips made</dt><dd>${s.clips_made}</dd>
       <dt>Facecam box</dt><dd>${s.facecam ? "saved" : '<span class="warn-text">not set: Split clips use Blurred</span>'}</dd>
-    </dl>
-    ${s.gave_up ? `<p class="err small"><b>${esc(s.gave_up)}</b></p>` : ""}
-    ${s.running ? `<div class="why"><b>Why no clip right now:</b> ${esc(s.reason || "N/A")}</div>` : ""}
-    ${s.manual_stop ? '<p class="muted small">You stopped this one, so Auto mode leaves it alone until Auto is switched off and on again.</p>' : ""}
-    ${s.errors.length ? `<details><summary>Errors (${s.errors.length})</summary><ul class="errs">${s.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : ""}
+    </dl></details>
+    ${s.errors.length ? `<details data-k="errs"><summary>Errors (${s.errors.length})</summary><ul class="errs">${s.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>` : ""}
     <div class="row end">${buttons}</div></div>`;
 }
 
@@ -2344,21 +2365,22 @@ $("#liveSetForm").addEventListener("submit", async (e) => {
 });
 
 // ---------- system ----------
-async function loadSystem() {
+async function loadSystem() {                        // Signal Noir instruments: ring gauges + the same readings as before
   const d = await api("/api/system").catch(() => null);
-  if (!d) return;
+  if (!d) { $("#sysGrid").innerHTML = '<p class="err">Could not read this PC right now. Trying again in 3 seconds.</p>'; return; }
   const meter = (p) => `<div class="meter"><span class="${p > 85 ? "hot" : ""}" data-w="${p}"></span></div>`;
+  const G = (label, pct, val, sub) => (typeof snGauge === "function" ? snGauge(label, pct, val, sub) : `<div class="big">${val}</div>`);
   const cards = [
-    d.cpu == null ? `<div class="card stat"><span class="muted">CPU</span><div class="big">N/A</div><p class="small muted">First reading in 2 seconds...</p></div>`
-      : `<div class="card stat"><span class="muted">CPU (${d.cores} threads)</span><div class="big">${d.cpu.toFixed(0)}%</div>${meter(d.cpu)}</div>`,
-    `<div class="card stat"><span class="muted">RAM</span><div class="big">${d.ram_percent.toFixed(0)}%</div>${meter(d.ram_percent)}
+    d.cpu == null ? `<div class="card stat inst"><span class="ilab">Processor</span>${G("CPU", null, "N/A", "")}<p class="small muted">First reading in 2 seconds...</p></div>`
+      : `<div class="card stat inst"><span class="ilab">Processor · ${d.cores} threads</span>${G("CPU", d.cpu, d.cpu.toFixed(0) + "%", "last reading")}${meter(d.cpu)}</div>`,
+    `<div class="card stat inst"><span class="ilab">Memory</span>${G("RAM", d.ram_percent, d.ram_percent.toFixed(0) + "%", gb(d.ram_free) + " free")}${meter(d.ram_percent)}
       <p class="small muted">${gb(d.ram_used)} used of ${gb(d.ram_total)} · <b>${gb(d.ram_free)} free</b></p>
       ${d.ram_free < 700e6 ? '<p class="small err">Free memory is low. Close other programs before finding moments in big chats.</p>' : ""}</div>`,
-    ...d.disks.map((k) => k.total == null ? `<div class="card stat"><span class="muted">${esc(k.label)}</span><div class="big">N/A</div></div>`
-      : `<div class="card stat"><span class="muted">Disk: ${esc(k.label)}</span><div class="big">${k.percent.toFixed(0)}%</div>${meter(k.percent)}<p class="small muted">${gb(k.free)} free of ${gb(k.total)}</p></div>`),
-    d.gpu ? `<div class="card stat"><span class="muted">GPU: ${esc(d.gpu.name)}</span><div class="big">${d.gpu.percent}%</div>${meter(d.gpu.percent)}<p class="small muted">${d.gpu.used_mb} / ${d.gpu.total_mb} MB</p></div>`
-      : `<div class="card stat"><span class="muted">GPU</span><div class="big">N/A</div><p class="small muted">No tool on this PC can read the GPU honestly (nvidia-smi not found).</p></div>`,
-    `<div class="card stat"><span class="muted">This app (incl. running tools)</span><div class="big">${gb(d.app_ram)}</div><p class="small muted">Saved chats: ${gb(d.chat_cache)} · ${d.current_job ? "1 job running" : "no job running"}, ${d.waiting} waiting</p></div>`,
+    ...d.disks.map((k) => k.total == null ? `<div class="card stat inst"><span class="ilab">${esc(k.label)}</span>${G("Disk", null, "N/A", "")}</div>`
+      : `<div class="card stat inst"><span class="ilab">Disk · ${esc(k.label)}</span>${G("Used", k.percent, k.percent.toFixed(0) + "%", gb(k.free) + " free")}${meter(k.percent)}<p class="small muted">${gb(k.free)} free of ${gb(k.total)}</p></div>`),
+    d.gpu ? `<div class="card stat inst"><span class="ilab">GPU · ${esc(d.gpu.name)}</span>${G("GPU", d.gpu.percent, d.gpu.percent + "%", `${d.gpu.used_mb} / ${d.gpu.total_mb} MB`)}${meter(d.gpu.percent)}<p class="small muted">${d.gpu.used_mb} / ${d.gpu.total_mb} MB</p></div>`
+      : `<div class="card stat inst"><span class="ilab">GPU</span>${G("GPU", null, "N/A", "")}<p class="small muted">No tool on this PC can read the GPU honestly (nvidia-smi not found).</p></div>`,
+    `<div class="card stat inst"><span class="ilab">This app (incl. running tools)</span><div class="big mono">${gb(d.app_ram)}</div><p class="small muted">Saved chats: ${gb(d.chat_cache)} · ${d.current_job ? "1 job running" : "no job running"}, ${d.waiting} waiting</p></div>`,
   ];
   $("#sysGrid").innerHTML = cards.join("");
   requestAnimationFrame(() => $$(".meter span").forEach((s) => (s.style.width = Math.min(100, Number(s.dataset.w)) + "%")));
@@ -2527,7 +2549,7 @@ function drawFace() {
       fctx.fillStyle = "rgba(0,0,0,.5)";
       fctx.fillRect(0, 0, W, b.y * H); fctx.fillRect(0, (b.y + b.h) * H, W, H);
       fctx.fillRect(0, b.y * H, b.x * W, b.h * H); fctx.fillRect((b.x + b.w) * W, b.y * H, W, b.h * H);
-      fctx.strokeStyle = "var(--gold)"; fctx.lineWidth = Math.max(2, W / 400); fctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
+      fctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--gold").trim() || "#C5FF50"; fctx.lineWidth = Math.max(2, W / 400); fctx.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
     }
   }
   drawPreview();
@@ -2556,7 +2578,7 @@ function drawPreview() {
   else {
     fit(b.x * IW, b.y * IH, b.w * IW, b.h * IH, 0, 0, PW, top, false);
     fit(0, 0, IW, IH, 0, top, PW, PH - top, face.lay.gameplay === "crop");
-    pctx.fillStyle = "var(--gold)"; pctx.fillRect(0, top - 1, PW, 2);
+    pctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--gold").trim() || "#C5FF50"; pctx.fillRect(0, top - 1, PW, 2);
   }
   const split = mode === "split" && b;
   const hy = !split ? PH * 0.12 : face.lay.hook_pos === "facecam_top" ? 40 * s : top - 14 * s - 72 * s;
