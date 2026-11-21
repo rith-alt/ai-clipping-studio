@@ -46,6 +46,8 @@ def caption_cfg(root, clean, s):
         cfg["caption_y"] = int(lay["caption_y"])
         if lay.get("caption_scale") and cfg.get("caption_size"):
             cfg["caption_size"] = round(cfg["caption_size"] * float(lay["caption_scale"]))
+    import captions
+    captions.apply_caption_pos(cfg, s.get("cap_pos") or (ch or {}).get("cap_pos"))   # same step as the caption job
     if s.get("cap_style") in captions_v2.EFFECTS:
         cfg["caption_engine"], cfg["caption_effect"] = "v2", s["cap_style"]
     fx = viralfx.settings(s.get("fx"))
@@ -53,13 +55,13 @@ def caption_cfg(root, clean, s):
     return cfg, look
 
 
-def _hook_geo(text, look, anchor):
+def _hook_geo(text, look, anchor, pos=None):
     import layout
     import viral
     t = layout.hook_text(text or "").strip()
     if not t:
         return None
-    return viral.headline_layout(t, anchor if look == "viral" else "top")
+    return viral.headline_layout(t, anchor if look == "viral" else "top", pos if look == "viral" else None)
 
 
 def _box(g):
@@ -96,10 +98,13 @@ def preview(c, state):
             effect = cfg.get("caption_effect", "pop") if cfg.get("caption_engine", "v2") == "v2" else "pop"
             _, inf = captions_v2.make_ass(words, cfg, effect, events=events)
             draw = inf.get("draw")
-        old = _hook_geo(((ic.get("layout") or {}).get("hook_on_screen") or {}).get("text") or ic.get("hook_used"),
-                        look, anchor)
-        new = None if s["hook_off"] else _hook_geo(s["hook"], look, anchor)
+        hos = (ic.get("layout") or {}).get("hook_on_screen") or {}
+        old = _hook_geo(hos.get("text") or ic.get("hook_used"), look, anchor, hos.get("pos"))
+        import channels
+        ch_pos = (channels.style(root.get("channel"), look=look) or {}).get("hook_pos")
+        new = None if s["hook_off"] else _hook_geo(s["hook"], look, anchor, s.get("hook_pos") or ch_pos)
         _PREV[key] = {"events": events, "draw": draw, "hook": new, "old_hook": old,
+                      "cap_s": (cfg.get("caption_pos") or {}).get("s", 1),
                       "approx": cfg.get("caption_engine", "v2") != "v2" or look != "viral"}
         while len(_PREV) > 12:
             gone = next(iter(_PREV))
@@ -113,8 +118,36 @@ def preview(c, state):
         band = {"top": (p["events"][0]["y"] if p["events"] else 1400) - h // 2, "h": h}
     hb = _box(p["hook"])
     return {"key": key, "events": [{"a": e["a"], "b": e["b"]} for e in p["events"]], "band": band,
-            "hook": {"top": hb[1], "h": hb[3], "anim": bool(p["hook"]["anim"])} if hb else None,
-            "old_hook_box": _box(p["old_hook"]), "burned": burned, "approx": p["approx"]}
+            "hook": {"top": hb[1], "h": hb[3], "anim": bool(p["hook"]["anim"]), "box": hb,
+                     "pos": _hook_eff(p["hook"], hb)} if hb else None,
+            "cap": _cap_box(p), "old_hook_box": _box(p["old_hook"]), "burned": burned, "approx": p["approx"]}
+
+
+def _hook_eff(g, hb):
+    """Where the hook is now as {x, y, s}: the editor moves / resizes from here."""
+    s = (g.get("pos") or {}).get("s", 1)
+    return {"x": round((hb[0] + hb[2] / 2) / 1080, 5), "y": round((hb[1] + hb[3] / 2) / 1920, 5), "s": s}
+
+
+def _cap_box(p):
+    """The caption lines' box (widest line, 1080x1920 px) and where they are as {x, y, s}, for the editor's
+    move / resize frame. None without caption lines."""
+    import captions_v2
+    d, evs = p.get("draw"), p.get("events") or []
+    if not d or not evs:
+        return None
+    size, widest = d["size"], 0.0
+    for ev in evs:
+        w = 0.0
+        for part in ev["parts"]:
+            w += (captions_v2.line_width(d["family"], size * part["scale"], part["t"]) or len(part["t"]) * size * .55)
+        w += (len(ev["parts"]) - 1) * size * 0.25
+        widest = max(widest, w)
+    x, y = evs[0].get("x", 540), evs[0]["y"]
+    pad = d["outline"] + 6
+    h = size * captions_v2.REF_CAP * 1.3 + 2 * pad      # capital letters (+ the pop-in growth) and the outline
+    return {"box": [round(x - widest / 2 - pad), round(y - h / 2), round(widest + 2 * pad), round(h)],
+            "pos": {"x": round(x / 1080, 4), "y": round(y / 1920, 4), "s": p.get("cap_s", 1)}}
 
 
 def _png(im):
@@ -162,7 +195,7 @@ def caption_png(key, i):
         x += wd + space
         if part.get("emoji") and emo_font:
             x += emo_font.getlength(part["emoji"]) + space
-    x0 = (W - (x - space)) / 2 + LIBASS_DX * S
+    x0 = ev.get("x", 540) * S - (x - space) / 2 + LIBASS_DX * S     # the line is centred where the captions are
     asc = max(f.getmetrics()[0] for _, f, _, _ in items)
     tall = max(sum(f.getmetrics()) for _, f, _, _ in items)
     base = H / 2 - tall / 2 + asc + LIBASS_DY * size * S  # alignment 5: the line box is centred on y
@@ -228,3 +261,152 @@ def hook_png(key):
                 fill=viral.YELLOW if w["key"] else "#FFFFFF", stroke_width=round(g["bw"] * S), stroke_fill="#000000")
     _PNG[(key, "hook")] = _png(im)
     return _PNG[(key, "hook")]
+
+
+# ===================== a short preview copy WITHOUT the hook (2026-11-21) =====================
+# The copy the editor plays has the old hook burned into its first seconds. Before, the editor hid it under a
+# blurred box. Now, when you change or move the hook, the PC makes (once per version, one small job) the first
+# seconds of the clip again from the recording with the SAME layout but no hook. The editor plays that piece
+# under the new hook while the hook is on screen, so you see the new hook exactly as the final video will show it.
+# Only for live clips (the recording is on this PC). The piece is checked against the real clip (a frame just after
+# the hook must match); if it does not match, it is thrown away and the editor says so.
+NOHOOK_EXTRA = 0.8                   # seconds after the hook (for the check frame)
+NOHOOK_KEEP = 24                     # keep at most this many pieces
+
+
+def _nohook_dir():
+    d = store.DATA / "edpreview"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def nohook_file(clean):
+    from pathlib import Path
+    try:
+        stamp = int(Path(clean["path"]).stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return _nohook_dir() / f"nohook_{int(clean['id'])}_{stamp}.mp4"
+
+
+def _hook_seconds(clean):
+    hos = (_info(clean).get("layout") or {}).get("hook_on_screen") or {}
+    try:
+        return float(hos.get("seconds") or 3)
+    except (TypeError, ValueError):
+        return 3.0
+
+
+def nohook_status(clean):
+    """For the editor: {"state": ready | making | failed | none | unsupported, "url", "dur", "why"}."""
+    root = store.family_root(clean) or clean
+    lay = _info(clean).get("layout") or {}
+    if not (lay.get("hook_on_screen") or {}).get("text"):
+        return {"state": "unsupported", "why": "this copy has no hook burned in"}
+    if root.get("kind") != "live" or not (_info(clean).get("source") or {}).get("segments"):
+        return {"state": "unsupported", "why": "only clips from a live recording on this PC"}
+    f = nohook_file(clean)
+    if f.exists():
+        return {"state": "ready", "url": f"/edpreview/nohook/{int(clean['id'])}.mp4",
+                "dur": round(_hook_seconds(clean) + NOHOOK_EXTRA, 2)}
+    for j in store.open_jobs("edit_nohook"):
+        if j["params"].get("clip_id") == clean["id"]:
+            return {"state": "making"}
+    bad = f.with_suffix(".failed.txt")
+    if bad.exists():
+        return {"state": "failed", "why": bad.read_text("utf-8", "replace")[:300]}
+    return {"state": "none"}
+
+
+def nohook_request(worker, c):
+    """Queue the small job (once). Returns the new status."""
+    root = store.family_root(c) or c
+    clean = clean_of(shown(root))
+    st = nohook_status(clean)
+    if st["state"] == "none":
+        worker.submit("edit_nohook", f"Editor preview without the old hook: {clean['id']}", {"clip_id": clean["id"]})
+        st = {"state": "making"}
+    return st
+
+
+def _small_gray(path, t):
+    import subprocess
+    import jobs
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf",
+                        "scale=54:96,format=gray", "-f", "rawvideo", "-"], capture_output=True, timeout=60,
+                       creationflags=jobs.NO_WINDOW)
+    return r.stdout if len(r.stdout) == 54 * 96 else None
+
+
+def nohook_job(worker, jid, p):
+    """The editor's no-hook preview piece (see above). Light: a few seconds, fast settings, temp files only."""
+    import os
+    import channels
+    import jobs
+    import layout
+    import live
+    import viral
+    from pathlib import Path
+    clean = store.clip(p["clip_id"])
+    if not clean:
+        raise jobs.Fail("That clip is gone.")
+    root = store.family_root(clean) or clean
+    out = nohook_file(clean)
+    if out.exists():
+        return "done", "Already made.", {}
+    info = _info(clean)
+    src = info.get("source") or {}
+    segs = src.get("segments") or []
+    if root.get("kind") != "live" or not segs:
+        raise jobs.Fail("Only clips from a live recording on this PC can get this preview.")
+    for x in segs:
+        f = Path(x["path"])
+        if not f.exists() or f.stat().st_size < x["end"]:
+            raise jobs.Fail("The recording this clip came from was deleted.")
+    lay = info.get("layout") or {}
+    hook_s = _hook_seconds(clean)
+    dur = min(float(src.get("dur") or 99), hook_s + NOHOOK_EXTRA)
+    look = viral.look_of_clip(clean)
+    style = channels.style(root.get("channel"), look=look) or None
+    pick = lay.get("layout_pick") or None
+    if pick and pick.get("layout") in (None, "auto"):
+        pick = None
+    if not pick and look == "viral" and lay.get("used") in ("viral", "viral_full"):
+        pick = {"layout": "viral", "why": "same as the clip", "by": "editor preview"}
+    for old in sorted(_nohook_dir().glob(f"nohook_{int(clean['id'])}_*")):
+        old.unlink(missing_ok=True)                       # an older piece of this clip (its file changed)
+    piece = out.with_name(f"piece_{jid}.{'mp4' if segs[0].get('format') == 'fmp4' else 'ts'}")
+    tmp = out.with_name(f"tmp_{jid}.mp4")
+    try:
+        worker.step(jid, "Editor preview: copying the first seconds out of the recording...")
+        live.copy_segments(segs, piece)
+        args, _ = layout.for_streamer(root["streamer"], "", style, source=piece, start=float(src.get("pre") or 0),
+                                      dur=dur, pick=pick)
+        args = list(args)
+        for flag, val in (("-preset", "ultrafast"), ("-crf", "26")):
+            if flag in args:
+                args[args.index(flag) + 1] = val
+        inp, args = jobs.exact_cut(piece, float(src.get("pre") or 0), dur, args)
+        worker.step(jid, "Editor preview: making the first seconds without the hook...")
+        code, lines = worker.run(jid, ["ffmpeg", "-y", "-loglevel", "error", *inp, *args, str(tmp)],
+                                 step="Preview: ")
+        if code != 0 or not tmp.exists():
+            raise jobs.Fail("Making the preview failed. " + jobs.last_error(lines))
+        t_chk = min(dur - 0.15, hook_s + 0.3)                # a frame after the hook: must look like the real clip
+        a, b = _small_gray(tmp, t_chk), _small_gray(clean["path"], t_chk)
+        if not a or not b:
+            raise jobs.Fail("The preview could not be checked against the clip.")
+        diff = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+        if diff > 14:
+            raise jobs.Fail(f"The preview did not match the clip (difference {diff:.0f}), so it is not used.")
+        os.replace(tmp, out)
+    except jobs.Fail as e:
+        out.with_suffix(".failed.txt").write_text(str(e), "utf-8")
+        raise
+    finally:
+        piece.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+    pieces = sorted(_nohook_dir().glob("nohook_*.mp4"), key=lambda f: f.stat().st_mtime)
+    for f in pieces[:-NOHOOK_KEEP]:
+        f.unlink(missing_ok=True)                         # our own small preview pieces only (never clips)
+    return "done", f"Editor preview without the old hook is ready (checked: difference {diff:.0f}).", {}

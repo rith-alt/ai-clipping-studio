@@ -143,9 +143,13 @@
             <div id="edShimmer" class="shimmer" aria-hidden="true"></div>
             <video id="edVideo" preload="auto" playsinline aria-label="Clip preview"></video>
             <div id="edOv" class="ed-ov" aria-hidden="true">
-              <div id="edHookCover" class="ov-cover hidden"></div>
+              <video id="edNoHook" class="ov-nohook hidden" muted playsinline preload="auto"></video>
               <img id="edHookImg" class="ov-img hidden" alt="">
               <img id="edCapImg" class="ov-img hidden" alt="">
+              <div id="edSafe" class="pv-safe hidden"></div>
+              <i id="edGuideV" class="pv-guide v hidden"></i><i id="edGuideH" class="pv-guide h hidden"></i>
+              <div id="edCapSel" class="pvsel hidden" data-k="cap" title="Captions: drag to move, corners = size (Shift+arrows = 10 px)"><i class="txh nw"></i><i class="txh ne"></i><i class="txh sw"></i><i class="txh se"></i></div>
+              <div id="edHookSel" class="pvsel hidden" data-k="hook" title="Hook: drag to move, corners = size, double-click to change the words"><i class="txh nw"></i><i class="txh ne"></i><i class="txh sw"></i><i class="txh se"></i></div>
               <div id="edTexts" class="ed-texts"></div>
             </div>
           </div>

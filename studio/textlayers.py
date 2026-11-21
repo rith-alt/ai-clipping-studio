@@ -75,7 +75,7 @@ def clean(layers):
                     "outline_color": _hex(d.get("outline_color"), "#000000"), "box": bool(d.get("box")),
                     "box_color": _hex(d.get("box_color"), "#000000"),
                     "box_opacity": round(_num(d.get("box_opacity"), 0, 1, 0.6), 2),
-                    "x": round(_num(d.get("x"), 0, 1, 0.5), 4), "y": round(_num(d.get("y"), 0, 1, 0.5), 4),
+                    "x": round(_num(d.get("x"), 0, 1, 0.5), 5), "y": round(_num(d.get("y"), 0, 1, 0.5), 5),
                     "a": a, "b": b})
     return out
 

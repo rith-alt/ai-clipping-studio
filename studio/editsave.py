@@ -77,9 +77,13 @@ def saved_state(root):
         ((ib.get("captions") or {}).get("settings") or {}).get("caption_effect") or ""
     fx = viralfx.settings(_info(root).get("fx"))
     import textlayers
+    import viral
+    hook_pos = viral.clean_pos((lay.get("hook_on_screen") or {}).get("pos"))
+    cap_pos = viral.clean_pos(ib.get("caption_pos") or ((ib.get("captions") or {}).get("settings") or {}).get("caption_pos")
+                              or ic.get("caption_pos"))
     return {"start": round(float(clean["start"]), 2), "end": round(float(clean["end"]), 2), "layout": layout,
             "hook": hook, "hook_off": not hook, "cap_style": cap, "fx": {k: bool(fx[k]) for k in FX_KEYS},
-            "texts": textlayers.clean(ib.get("text_layers") or [])}
+            "texts": textlayers.clean(ib.get("text_layers") or []), "hook_pos": hook_pos, "cap_pos": cap_pos}
 
 
 def open_job(root_id):
@@ -111,7 +115,25 @@ def payload(c):
             and lay.get("top_px") else None, "layouts": postworthy.LAYOUTS, "cap_styles": captions_v2.EFFECTS,
             "fx_names": {k: viralfx.NAMES[k] for k in FX_KEYS}, "fonts": _fonts(), "text_default": _text_default(),
             # text burned into the copy the preview plays (only when captions could not be made): no live text then
-            "texts_in_clean": best is clean and bool(_info(clean).get("text_layers"))}
+            "texts_in_clean": best is clean and bool(_info(clean).get("text_layers")),
+            "safe": list(_viral().SAFE), "channel": root.get("channel"), "hook_movable": _movable(clean),
+            "nohook": nohook_status(clean)}
+
+
+def _viral():
+    import viral
+    return viral
+
+
+def _movable(clean):
+    """The hook can be moved / resized in the Viral look (the old Classic look keeps its fixed place)."""
+    import viral
+    return (viral.look_of_clip(clean) or "viral") == "viral"
+
+
+def nohook_status(clean):
+    import editpreview
+    return editpreview.nohook_status(clean)
 
 
 def _fonts():
@@ -145,8 +167,10 @@ def clean_state(c, d, check_range=True):
         raise store.Bad("Unknown caption style.")
     fx = {k: bool(v) for k, v in (d.get("fx") or {}).items() if k in FX_KEYS}
     import textlayers
+    import viral
     return {"start": a, "end": b, "layout": layout, "hook": hook, "hook_off": hook_off or not hook,
-            "cap_style": cap, "fx": fx, "texts": textlayers.clean(d.get("texts"))}
+            "cap_style": cap, "fx": fx, "texts": textlayers.clean(d.get("texts")),
+            "hook_pos": viral.clean_pos(d.get("hook_pos")), "cap_pos": viral.clean_pos(d.get("cap_pos"))}
 
 
 def put_draft(c, draft, changes):
@@ -258,6 +282,8 @@ def save_job(worker, jid, p):
             rp["hook_off"] = True
         elif s.get("hook"):
             rp["hook"] = s["hook"]
+        if s.get("hook_pos") and not s.get("hook_off"):
+            rp["hook_pos"] = s["hook_pos"]                  # where you moved the hook, and its size
         worker.step(jid, "Step 1 of 2: making the new version with all your changes...")
         channels.remake_job(worker, jid, rp)
         done = [x for x in store.clip_children(root["id"], "edit") if x["job_id"] == jid]
@@ -265,7 +291,7 @@ def save_job(worker, jid, p):
         raise jobs.Fail("The new version was not made.")
     nv = done[0]
     info = _info(nv)
-    info.update(fx=s.get("fx") or {}, caption_style=s.get("cap_style") or None,
+    info.update(fx=s.get("fx") or {}, caption_style=s.get("cap_style") or None, caption_pos=s.get("cap_pos"),
                 edit_list={"saved": s, "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     publish.write_info(nv["path"], info)
     pj = captions.pending_job(nv["id"])

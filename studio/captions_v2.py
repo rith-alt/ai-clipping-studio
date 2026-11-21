@@ -120,11 +120,13 @@ def line_width(family, size, text):
     return (font.getlength(text) / 1000.0 * em + len(text) * bold) * size
 
 
-def fitter(family, size, upper, grow, pad):
-    """fits(list of words) -> True if they stay on ONE line of the 1080 px frame. None if the font cannot be measured."""
+def fitter(family, size, upper, grow, pad, cx=None):
+    """fits(list of words) -> True if they stay on ONE line of the 1080 px frame. None if the font cannot be measured.
+    cx: centre of the line when you moved the captions sideways (the line must still fit on both sides of it)."""
     if _font_metric(family) is None:
         return None
-    budget = (W - 2 * SIDE_MARGIN) * 0.97 - 2 * pad
+    room = W - 2 * SIDE_MARGIN if cx is None else 2 * max(120, min(cx, W - cx) - SIDE_MARGIN + 30)
+    budget = min(W - 2 * SIDE_MARGIN, room) * 0.97 - 2 * pad
 
     def fits(words):
         if len(words) < 2:
@@ -222,7 +224,10 @@ def make_ass(words, cfg, effect="pop", events=None):
     text_c, hi, edge_c = cfg.get("caption_color", "#FFFFFF"), cfg.get("caption_highlight", "#FFD400"), \
         cfg.get("caption_outline", "#000000")
     pad = {"glow": outline + 4, "box": max(6, round(size * 0.14))}.get(effect, outline) + shadow
-    fits = None if max_words == 1 else fitter(family, size, upper, 0.08 if effect in ("pop", "reveal") else 0.0, pad)
+    cap_x = int(cfg.get("caption_x") or W // 2)    # moved sideways by you in the editor (centre of the line)
+    cap_x = min(W - SIDE_MARGIN - 60, max(SIDE_MARGIN + 60, cap_x))
+    fits = None if max_words == 1 else fitter(family, size, upper, 0.08 if effect in ("pop", "reveal") else 0.0, pad,
+                                              None if cap_x == W // 2 else cap_x)
     if viral:                                    # Viral: max 3 words, never wider than the frame
         max_words = min(max_words, 3)
     groups = blocks_of(words, max_words, fits, 2.4 if viral else 1.6)
@@ -237,6 +242,7 @@ def make_ass(words, cfg, effect="pop", events=None):
         groups = merged
     # keep the whole caption above the platform's bottom buttons
     y = min(int(cfg.get("caption_y") or CAPTION_Y), int(H * SAFE_BOTTOM - size * 0.65))
+    y = max(y, int(H * 0.05 + size * 0.65))       # and below the top edge (captions you moved up)
     hi_in = inline_colour(hi)
     if viral:                                    # small pop-in: 70% -> 100% in 0.1 s, current word yellow
         active = f"{{\\c{hi_in}\\fscx72\\fscy72\\t(0,100,\\fscx100\\fscy100)}}"
@@ -302,12 +308,12 @@ def make_ass(words, cfg, effect="pop", events=None):
                 else:
                     parts.append(t)
                     ep.append({"t": word, "emoji": emo, "kind": "plain", "scale": 1.0})
-            lines.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos(540,{y})}}" + " ".join(parts))
+            lines.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos({cap_x},{y})}}" + " ".join(parts))
             if events is not None:
-                events.append({"a": round(a, 3), "b": round(b, 3), "y": y, "parts": ep})
+                events.append({"a": round(a, 3), "b": round(b, 3), "y": y, "x": cap_x, "parts": ep})
     info = {"engine": "v2", "effect": effect, "font": family, "script": script, "size": size,
             "size_scale": round(visual_scale(family), 2), "measured": fits is not None,
-            "blocks": len(groups), "position_y": y}
+            "blocks": len(groups), "position_y": y, "position_x": cap_x}
     if events is not None:                       # what the preview needs to draw the lines like libass does
         info["draw"] = {"family": family, "size": size, "outline": outline, "shadow": shadow, "text": dim(text_c, base_op),
                         "hi": hi, "edge": edge_c, "on_box": on_box, "effect": effect, "viral": viral,

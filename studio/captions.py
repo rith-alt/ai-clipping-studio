@@ -132,6 +132,23 @@ def queue(worker, clip, why="automatic"):
 
 
 # ---------------- job ----------------
+def apply_caption_pos(cfg, pos):
+    """Captions moved / resized by you in the editor (this clip's "caption_pos", or the channel's default for new
+    clips): {x, y (centre of the line, 0-1 of the frame), s (size, 1 = default)}. Used by the caption job AND the
+    editor preview (editpreview.caption_cfg), so both draw the captions in the same place and size."""
+    import viral
+    pos = viral.clean_pos(pos)
+    if not pos:
+        return cfg
+    cfg["caption_engine"] = "v2"
+    cfg["caption_x"] = round(pos["x"] * 1080)
+    cfg["caption_y"] = round(pos["y"] * 1920)
+    if cfg.get("caption_size") and abs(pos["s"] - 1) > 0.001:
+        cfg["caption_size"] = max(20, round(float(cfg["caption_size"]) * pos["s"]))
+    cfg["caption_pos"] = pos
+    return cfg
+
+
 def caption_job(worker, jid, p):
     c = store.clip(p["clip_id"])
     if not c:
@@ -269,6 +286,7 @@ def caption_job(worker, jid, p):
             cfg["caption_y"] = int(lay_now["caption_y"])
             if lay_now.get("caption_scale") and cfg.get("caption_size"):
                 cfg["caption_size"] = round(cfg["caption_size"] * float(lay_now["caption_scale"]))
+        apply_caption_pos(cfg, info.get("caption_pos") or (ch_style or {}).get("cap_pos"))
         import captions_v2
         if info.get("caption_style") in captions_v2.EFFECTS:   # chosen for this clip in the editor
             cfg["caption_engine"], cfg["caption_effect"] = "v2", info["caption_style"]

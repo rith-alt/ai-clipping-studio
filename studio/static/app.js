@@ -455,20 +455,24 @@ function wireGalleryCard(card) {
 // are shown with CSS. Nothing renders or queues while you edit: the changes are an edit list (kept in the clip's
 // info file). Save (Ctrl+S) renders ONCE; the new file replaces the shown version on the same card.
 const ed = { id: null, rootId: null, base: 0, dur: 0, fps: 30, inT: 0, outT: 0, zoom: 1, sel: "play", undo: [], redo: [], hist: [],
-  st: { layout: "", hook: "", hook_off: true, cap_style: "", fx: {}, texts: [] }, textSel: null, txImg: {}, txSig: "", savedSnap: null, videoSnap: null, words: [], pv: null, pvImgs: {}, job: null, data: null };
+  st: { layout: "", hook: "", hook_off: true, cap_style: "", fx: {}, texts: [], hook_pos: null, cap_pos: null }, textSel: null, pvSel: null, nohook: null, txImg: {}, txSig: "", savedSnap: null, videoSnap: null, words: [], pv: null, pvImgs: {}, job: null, data: null };
 const FX_KEY_WORDS = new Set("no way what wow insane crazy unreal huge never always best worst first last dead win won lost lose omg bro yo stop wait run go money broke million crash fail help why how".split(" "));
 const FX_HEARD = { fx_music: "Music bed", fx_sfx: "Sound effects", fx_voice: "Voice effect" };
 const tc = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.round((t % 1) * 30) % 30;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(f).padStart(2, "0")}`; };
 const edV = () => $("#edVideo");
-const edSnap = () => ({ inT: ed.inT, outT: ed.outT, layout: ed.st.layout, hook: ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx }, texts: txCopy(ed.st.texts) });
-function edApply(s) { ed.inT = s.inT; ed.outT = s.outT; ed.st = { layout: s.layout, hook: s.hook, hook_off: s.hook_off, cap_style: s.cap_style, fx: { ...s.fx }, texts: txCopy(s.texts) };
+const posCopy = (p) => (p ? { x: p.x, y: p.y, s: p.s } : null);
+const edSnap = () => ({ inT: ed.inT, outT: ed.outT, layout: ed.st.layout, hook: ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx }, texts: txCopy(ed.st.texts),
+  hook_pos: posCopy(ed.st.hook_pos), cap_pos: posCopy(ed.st.cap_pos) });
+function edApply(s) { ed.inT = s.inT; ed.outT = s.outT; ed.st = { layout: s.layout, hook: s.hook, hook_off: s.hook_off, cap_style: s.cap_style, fx: { ...s.fx }, texts: txCopy(s.texts),
+  hook_pos: posCopy(s.hook_pos), cap_pos: posCopy(s.cap_pos) };
   if (ed.textSel && !ed.st.texts.some((t) => t.id === ed.textSel)) ed.textSel = null; }
 const edSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const edDirty = () => !!ed.savedSnap && !edSame(edSnap(), ed.savedSnap);
 const edState = () => ({ start: +(ed.base + ed.inT).toFixed(2), end: +(ed.base + ed.outT).toFixed(2), layout: ed.st.layout,
   hook: ed.st.hook_off ? "" : ed.st.hook, hook_off: ed.st.hook_off, cap_style: ed.st.cap_style, fx: { ...ed.st.fx },
-  texts: ed.st.texts.map((t) => ({ ...t, a: +(ed.base + t.a).toFixed(2), b: +(ed.base + t.b).toFixed(2) })) });
+  texts: ed.st.texts.map((t) => ({ ...t, a: +(ed.base + t.a).toFixed(2), b: +(ed.base + t.b).toFixed(2) })),
+  hook_pos: posCopy(ed.st.hook_pos), cap_pos: posCopy(ed.st.cap_pos) });
 const fxWord = (w) => String(w || "").toLowerCase().replace(/[^a-z']/g, "");
 function edFromServer(s, fxBase) {                 // server state (source times) -> editor snapshot (clip times)
   const fx = {}; Object.keys(ed.data.fx_names).forEach((k) => (fx[k] = k in (s.fx || {}) ? !!s.fx[k] : !!(fxBase || {})[k]));
@@ -476,7 +480,8 @@ function edFromServer(s, fxBase) {                 // server state (source times
   const outT = Math.abs(s.end - ed.base - ed.dur) < 0.25 ? ed.dur : fr(s.end - ed.base);
   return { inT: Math.abs(s.start - ed.base) < 0.02 ? 0 : fr(s.start - ed.base), outT, layout: s.layout || "", hook: s.hook || "",
     hook_off: !!s.hook_off || !s.hook, cap_style: s.cap_style || "", fx,
-    texts: (s.texts || []).map((t) => ({ ...t, a: +(t.a - ed.base).toFixed(2), b: +(t.b - ed.base).toFixed(2) })) };
+    texts: (s.texts || []).map((t) => ({ ...t, a: +(t.a - ed.base).toFixed(2), b: +(t.b - ed.base).toFixed(2) })),
+    hook_pos: posCopy(s.hook_pos), cap_pos: posCopy(s.cap_pos) };
 }
 async function openEditor(id, reopen) {
   const c = libClips.find((x) => x.id === id || (x.family_ids || []).includes(id)) || {};
@@ -486,11 +491,15 @@ async function openEditor(id, reopen) {
   let d, r;
   try { [d, r] = await Promise.all([api(`/api/clips/${id}/edits`), api(`/api/clips/${id}/recut`)]); }
   catch (err) { toast(`Could not open this clip: ${err.message}`, true); go("library"); return; }
-  Object.assign(ed, { id, rootId: d.root_id, best: d.shown_id, base: d.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom, sel: "play", textSel: null, txImg: {}, txSig: "",
+  Object.assign(ed, { id, rootId: d.root_id, best: d.shown_id, base: d.start, dur: 0, inT: 0, outT: 0, undo: [], redo: [], hist: [], zoom, sel: "play", textSel: null, pvSel: null, nohook: d.nohook || null, txImg: {}, txSig: "",
     lo: 0, hi: 0, srcMin: r.min, srcMax: r.max, maxLen: r.max_len, words: d.words || [], data: d, savedSnap: null, videoSnap: null, job: d.job ? d.job.id : null });
   $("#pageTitle").textContent = `Editor · ${c.title || c.name || "clip"}`;
   const v = edV();
   v.src = `/media/${d.clean_id}`;                   // the version WITHOUT burned captions: captions are a live overlay
+  const nh = $("#edNoHook"); nh.pause(); nh.removeAttribute("src"); nh.dataset.url = ""; nh.dataset.loaded = ""; nh.load(); nh.classList.add("hidden");
+  nh.onloadeddata = () => { if (nh.dataset.url) { nh.dataset.loaded = "1"; edOverlay(); } };
+  nh.onseeked = () => edOverlay();
+  clearTimeout(timers.ednohook);
   v.onloadedmetadata = () => {
     ed.dur = v.duration || (d.end - d.start); $("#edDur").textContent = tc(ed.dur);
     ed.videoSnap = edFromServer(d.saved);
@@ -676,8 +685,122 @@ function edPvPlace() {                              // put the pictures where th
   const p = ed.pv; if (!p) return;
   if (p.band) { $("#edCapImg").style.top = pct(p.band.top); $("#edCapImg").style.height = pct(p.band.h); }
   if (p.hook) { $("#edHookImg").style.top = pct(p.hook.top); $("#edHookImg").style.height = pct(p.hook.h); }
-  const ob = p.old_hook_box, cv = $("#edHookCover");
-  if (ob) { cv.style.left = `${(ob[0] / 1080) * 100}%`; cv.style.width = `${(ob[2] / 1080) * 100}%`; cv.style.top = pct(ob[1]); cv.style.height = pct(ob[3]); }
+  const sf = ed.data && ed.data.safe, sa = $("#edSafe");
+  if (sf) { sa.style.left = `${(sf[0] / 1080) * 100}%`; sa.style.width = `${((sf[2] - sf[0]) / 1080) * 100}%`; sa.style.top = pct(sf[1]); sa.style.height = pct(sf[3] - sf[1]); }
+  if (!ed.pvDrag) { pvFrame("hook"); pvFrame("cap"); ["#edHookImg", "#edCapImg"].forEach((q) => { $(q).style.translate = ""; $(q).style.scale = ""; }); }
+}
+// ----- hook + captions on the video: select, drag (snap to centre / thirds), corners = size (2026-11-21) -----
+const PV = { hook: { sel: "#edHookSel", img: "#edHookImg", key: "hook_pos", name: "hook" }, cap: { sel: "#edCapSel", img: "#edCapImg", key: "cap_pos", name: "captions" } };
+const pvInfo = (k) => (ed.pv ? (k === "hook" ? ed.pv.hook : ed.pv.cap) : null);
+function pvFrame(k, box) {                          // the move / resize frame around the hook or the caption line
+  const el = $(PV[k].sel), inf = pvInfo(k), b = box || (inf && inf.box);
+  if (!b) { el.classList.add("hidden"); return; }
+  el.style.left = `${(b[0] / 1080) * 100}%`; el.style.width = `${(b[2] / 1080) * 100}%`; el.style.top = pct(b[1]); el.style.height = pct(b[3]);
+}
+function pvSelect(k) {
+  ed.pvSel = k;
+  if (k) { ed.textSel = null; edTextPanel(); edTextsShow(); edTimelineTexts(); }
+  if (k === "hook") { const v = edV(), hs = ed.data.hook_seconds || 3; if (v.currentTime > Math.max(0, ed.inT) + hs - 0.1 || v.currentTime < Math.max(0, ed.inT)) { v.pause(); v.currentTime = Math.max(0, ed.inT) + 0.4; } edNoHookNeed(); }
+  if (k === "cap" && ed.pv && ed.pv.events.length) {
+    const v = edV(), t = v.currentTime;
+    if (!ed.pv.events.some((e) => t >= e.a && t < e.b)) { const e = ed.pv.events.find((x) => x.a >= Math.max(0, ed.inT)) || ed.pv.events[0]; v.pause(); v.currentTime = e.a + Math.min(0.2, (e.b - e.a) / 2); }
+  }
+  $$(".pvsel").forEach((x) => x.classList.toggle("sel", x.dataset.k === k));
+  edOverlay(); edPosPanel();
+}
+function pvClamp(k, cxp, cyp, w, h) {               // keep the whole box inside the safe area (frame px)
+  const sf = (ed.data && ed.data.safe) || [40, 96, 1040, 1536];
+  const x = w >= sf[2] - sf[0] ? 540 : Math.min(sf[2] - w / 2, Math.max(sf[0] + w / 2, cxp));
+  const y = h >= sf[3] - sf[1] ? (sf[1] + sf[3]) / 2 : Math.min(sf[3] - h / 2, Math.max(sf[1] + h / 2, cyp));
+  return [x, y];
+}
+function pvShowMove(k, b0, nx, ny, kk) {            // live picture while dragging (the PC redraws it when you let go)
+  const w = b0[2] * kk, h = b0[3] * kk, im = $(PV[k].img), ov = rectZ($("#edOv")), f = ov.width / 1080;
+  pvFrame(k, [nx - w / 2, ny - h / 2, w, h]);
+  const ocx = b0[0] + b0[2] / 2, ocy = b0[1] + b0[3] / 2, top = k === "hook" ? ed.pv.hook.top : ((ed.pv.band || {}).top || 0);
+  im.style.transformOrigin = `${ocx * f}px ${(ocy - top) * f}px`;
+  im.style.translate = `${(nx - ocx) * f}px ${(ny - ocy) * f}px`; im.style.scale = kk === 1 ? "" : `${kk}`;
+}
+function pvGuides(gx, gy) {
+  const v = $("#edGuideV"), h = $("#edGuideH");
+  v.classList.toggle("hidden", gx == null); h.classList.toggle("hidden", gy == null);
+  if (gx != null) v.style.left = `${(gx / 1080) * 100}%`;
+  if (gy != null) h.style.top = pct(gy);
+}
+function pvWire(k) {
+  const el = $(PV[k].sel);
+  el.addEventListener("dblclick", () => { if (k === "hook" && $("#edHook")) { $("#edHook").focus(); $("#edHook").select(); } });
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (ed.pvSel !== k) pvSelect(k);
+    const inf = pvInfo(k); if (!inf || !inf.box) return;
+    const handle = e.target.closest(".txh"), start = edSnap(), b0 = inf.box.slice(), pos0 = inf.pos || { x: 0.5, y: 0.5, s: 1 };
+    const ov = rectZ($("#edOv")), f = ov.width / 1080, x0 = cx(e), y0 = cy(e);
+    const ocx = b0[0] + b0[2] / 2, ocy = b0[1] + b0[3] / 2;
+    const d0 = Math.max(4, Math.hypot(x0 - (ov.left + ocx * f), y0 - (ov.top + ocy * f)));
+    el.setPointerCapture(e.pointerId); ed.pvDrag = k; $("#edSafe").classList.remove("hidden"); edOverlay();
+    let nx = ocx, ny = ocy, kk = 1;
+    const move = (ev) => {
+      if (handle) {
+        kk = Math.hypot(cx(ev) - (ov.left + ocx * f), cy(ev) - (ov.top + ocy * f)) / d0;
+        kk = Math.min(2.5 / pos0.s, Math.max(0.4 / pos0.s, kk));
+        [nx, ny] = pvClamp(k, ocx, ocy, b0[2] * kk, b0[3] * kk); pvGuides(null, null);
+      } else {
+        let tx = ocx + (cx(ev) - x0) / f, ty = ocy + (cy(ev) - y0) / f, gx = null, gy = null;
+        if (!ev.altKey) {                           // snap to the centre and the thirds (hold Alt to place freely)
+          for (const c of [540, 360, 720]) if (Math.abs(tx - c) < 16) { tx = c; gx = c; break; }
+          for (const c of [960, 640, 1280]) if (Math.abs(ty - c) < 16) { ty = c; gy = c; break; }
+        }
+        [nx, ny] = pvClamp(k, tx, ty, b0[2], b0[3]);
+        pvGuides(gx != null && nx === gx ? gx : null, gy != null && ny === gy ? gy : null);
+      }
+      pvShowMove(k, b0, nx, ny, kk);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+      ed.pvDrag = null; pvGuides(null, null); $("#edSafe").classList.add("hidden");
+      if (Math.abs(nx - ocx) < 0.5 && Math.abs(ny - ocy) < 0.5 && kk === 1) { edPvPlace(); return; }
+      ed.st[PV[k].key] = { x: +(nx / 1080).toFixed(5), y: +(ny / 1920).toFixed(5), s: +(pos0.s * kk).toFixed(3) };
+      if (!edSame(start, edSnap())) { ed.undo.push(start); ed.redo = []; edRecord(`${handle ? "Resized" : "Moved"} the ${PV[k].name}`); edRefresh(); }
+      edPosPanel();
+    };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  });
+}
+pvWire("hook"); pvWire("cap");
+function pvNudge(k, dx, dy) {                       // arrow keys: 1 px (Shift: 10 px) in the 1080x1920 frame
+  const inf = pvInfo(k); if (!inf || !inf.box) return;
+  const ln = ed.pvNudge, b = inf.box;
+  const cur = ln && ln.k === k && Date.now() - ln.at < 1500 && ed.st[PV[k].key] ? ed.st[PV[k].key] : (inf.pos || ed.st[PV[k].key]);
+  const [nx, ny] = pvClamp(k, cur.x * 1080 + dx, cur.y * 1920 + dy, b[2], b[3]);
+  txLive(`Nudged the ${PV[k].name}`, () => { ed.st[PV[k].key] = { x: +(nx / 1080).toFixed(5), y: +(ny / 1920).toFixed(5), s: cur.s || 1 }; });
+  ed.pvNudge = { k, at: Date.now() };
+  if (ed.pv) pvShowMove(k, b, nx, ny, 1);
+  edPosPanel();
+}
+function edPosPanel() {                             // the small "Position" lines in the side panel
+  const h = $("#edHookPosTxt"), c = $("#edCapPosTxt"); if (!h || !c) return;
+  const say = (p) => (p ? `moved by you (size ${Math.round((p.s || 1) * 100)}%)` : "default place");
+  h.textContent = say(ed.st.hook_pos); c.textContent = say(ed.st.cap_pos);
+  $("#edHookPosReset").disabled = !ed.st.hook_pos; $("#edCapPosReset").disabled = !ed.st.cap_pos;
+}
+// ----- the first seconds WITHOUT the old hook (a small job, once per version): the new hook shows cleanly -----
+async function edNoHookNeed() {
+  const nh = ed.nohook; if (!ed.rootId || !nh || nh.state === "ready" || nh.state === "unsupported" || nh.state === "failed") return;
+  if (nh.state === "none") {
+    try { ed.nohook = (await api(`/api/clips/${ed.rootId}/edits/nohook`, { method: "POST" })).nohook; } catch { return; }
+  }
+  edNoHookPoll();
+}
+function edNoHookPoll() {
+  clearTimeout(timers.ednohook);
+  if (!ed.nohook || ed.nohook.state !== "making") { edOverlay(); return; }
+  const root = ed.rootId;
+  timers.ednohook = setTimeout(async () => {
+    if (page !== "editor" || ed.rootId !== root) return;
+    try { ed.nohook = (await api(`/api/clips/${root}/edits/nohook`)).nohook; } catch {}
+    edNoHookPoll();
+  }, 2500);
 }
 function edPreviewFetch(now) {                      // ask the PC for this state's hook + caption pictures (no render)
   clearTimeout(timers.edpv);
@@ -698,22 +821,42 @@ function edPreviewFetch(now) {                      // ask the PC for this state
 function edOverlay() {
   if (!ed.dur || !ed.videoSnap) return;
   const v = edV(), t = v.currentTime, st = ed.st, fx = st.fx, vs = ed.videoSnap, p = ed.pv, inside = t >= ed.inT - 0.01 && t <= ed.outT + 0.01;
-  // hook: only when you changed it; the old one (burned into this copy) is softly covered
-  const hookChanged = st.hook_off !== vs.hook_off || (!st.hook_off && st.hook !== vs.hook);
-  const hookOn = hookChanged && inside && t <= (ed.data.hook_seconds || 3) + Math.max(0, ed.inT);
-  $("#edHookCover").classList.toggle("hidden", !(hookOn && p && p.old_hook_box));
+  // hook: only when you changed it (words, place or size). The old one is burned into this copy: while the hook is on
+  // screen, a short copy made WITHOUT it plays on top (no blurred box), so you see the new hook like the final video.
+  const hookChanged = ed.pvDrag === "hook" || st.hook_off !== vs.hook_off || (!st.hook_off && (st.hook !== vs.hook || !edSame(st.hook_pos, vs.hook_pos)));
+  const hookWin = inside && t <= (ed.data.hook_seconds || 3) + Math.max(0, ed.inT);
+  const hookOn = hookChanged && hookWin;
+  const nh = $("#edNoHook"), nhs = ed.nohook || {};
+  const useNH = hookOn && nhs.state === "ready" && t < (nhs.dur || 3.5) - 0.05;
+  if (hookOn && nhs.state === "none") edNoHookNeed();
+  if (useNH) {
+    if (nh.dataset.url !== nhs.url) { nh.dataset.url = nhs.url; nh.dataset.loaded = ""; nh.src = nhs.url; }
+    if (nh.readyState >= 1 && Math.abs(nh.currentTime - t) > (v.paused ? 0.02 : 0.15)) nh.currentTime = t;
+    if (!v.paused && nh.paused) nh.play().catch(() => {});
+    if (v.paused && !nh.paused) nh.pause();
+  } else if (!nh.paused) nh.pause();
+  nh.classList.toggle("hidden", !(useNH && nh.dataset.loaded === "1"));    // keeps its last frame while it seeks
+  nh.classList.toggle("fx-punch", v.classList.contains("fx-punch"));
   const hi = $("#edHookImg"), showHook = hookOn && p && p.hook && !st.hook_off;
   if (showHook && hi.dataset.key !== p.key) { hi.src = ed.pvWant("hook").src; hi.dataset.key = p.key; }
   if (showHook && hi.classList.contains("hidden") && p.hook.anim) { hi.classList.remove("anim"); void hi.offsetWidth; hi.classList.add("anim"); }
   hi.classList.toggle("hidden", !showHook);
   // captions: the line being said, exactly as the caption job will draw it
   const ci = $("#edCapImg");
-  const i = p && inside ? p.events.findIndex((e) => t >= e.a && t < e.b) : -1;
+  let i = p && inside ? p.events.findIndex((e) => t >= e.a && t < e.b) : -1;
+  const ghost = i < 0 && ed.pvSel === "cap" && p && p.events.length > 0;      // selected between lines: show one, faded
+  if (ghost) i = Math.max(0, p.events.findIndex((e) => e.a >= t));
   const want = i >= 0 ? `${p.key}/${i}` : null;
   if (want !== ed.capShown) {
     ed.capShown = want;
     if (want) { ci.src = ed.pvWant(i).src; ci.classList.remove("hidden"); } else ci.classList.add("hidden");
   }
+  ci.classList.toggle("ghost", ghost);
+  // move / resize frames: the hook while it is on screen, the captions while a line shows (or when selected)
+  const hookVisible = p && p.hook && !st.hook_off && (hookWin || ed.pvSel === "hook");
+  $("#edHookSel").classList.toggle("hidden", !(hookVisible && ed.data.hook_movable !== false) || p.burned);
+  $("#edCapSel").classList.toggle("hidden", !(p && p.cap && (i >= 0)) || p.burned);
+
   // picture effects on the key words: punch-in zoom, gentle shake (the captions stay still, as in the render)
   const curKey = inside && ed.words.some((w) => t >= w.a && t < w.b && FX_KEY_WORDS.has(fxWord(w.w)));
   v.classList.toggle("fx-punch", !!fx.fx_punch && curKey);
@@ -723,6 +866,10 @@ function edOverlay() {
   const notes = [];
   if (p && p.burned) notes.push("This clip only has a copy with captions burned in, so the caption preview is off");
   if (p && p.approx) notes.push("Captions in this look are shown close to, not exactly like, the final video");
+  if (hookOn && p && p.old_hook_box) {
+    if (nhs.state === "making" || nhs.state === "none") notes.push("Making a clean preview of the first seconds (without the old hook)…");
+    else if (nhs.state === "failed" || nhs.state === "unsupported") notes.push("Preview only: the old hook still shows under the new one here. The saved video has only your new hook.");
+  }
   if (ed.data.texts_in_clean && st.texts.length) notes.push("Your text is already burned into this copy (no captions copy), so it is not drawn again here");
   if (st.layout !== vs.layout) notes.push(`Layout: ${st.layout ? ed.data.layouts[st.layout] : "channel default"} (shown after Save)`);
   if (!inside) notes.push("Playhead outside your In-Out: this part is not in the clip");
@@ -781,8 +928,17 @@ function edJobWatch() {
 function edKeys(ev) {
   if (page !== "editor" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return false;
   const v = edV(), k = ev.key, f = (ev.shiftKey ? 10 : 1) / ed.fps;
-  if (ed.textSel && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); txDelete(); return true; }
+  if (ed.textSel && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); txDelete(); return true; }   // your own text only
+  if (ed.pvSel && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); toast(ed.pvSel === "hook" ? 'To remove the hook, tick "No hook" in the side panel.' : "Captions stay: change their style or place in the side panel."); return true; }
   if (ed.textSel && k === "Escape") { ed.textSel = null; edTextPanel(); edTextsShow(); edTimelineTexts(); return true; }
+  if (ed.pvSel && k === "Escape") { pvSelect(null); return true; }
+  const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
+  if (arrow && (ed.textSel || ed.pvSel)) {           // move the selected text 1 px (Shift: 10 px) in the 1080x1920 frame
+    ev.preventDefault(); const n = ev.shiftKey ? 10 : 1;
+    if (ed.pvSel) pvNudge(ed.pvSel, arrow[0] * n, arrow[1] * n);
+    else { const ly = txById(ed.textSel); if (ly) { txLive("Nudged a text", () => { ly.x = +Math.min(1, Math.max(0, ly.x + arrow[0] * n / 1080)).toFixed(5); ly.y = +Math.min(1, Math.max(0, ly.y + arrow[1] * n / 1920)).toFixed(5); }); } }
+    return true;
+  }
   if (k === " ") { ev.preventDefault(); $("#edPlay").click(); return true; }
   if (k === "i" || k === "I") { edSet("in", v.currentTime, "Set the start (I)"); return true; }
   if (k === "o" || k === "O") { edSet("out", v.currentTime, "Set the end (O)"); return true; }
@@ -833,10 +989,14 @@ function edInspector(c, d) {
     <label>Layout <select id="edLay"><option value="">Channel default</option>${opts(d.layouts)}</select></label>
     <label>Hook (first ${Math.round(d.hook_seconds || 3)} s) <input id="edHook" maxlength="40" placeholder="Short hook text" autocomplete="off"></label>
     <label class="check small"><input type="checkbox" id="edHookOff"> No hook</label>
+    <div class="row tight posrow"><span class="small muted">Place: <b id="edHookPosTxt">default place</b></span><button id="edHookPosReset" class="linkbtn small" type="button">Reset to default position</button></div>
     <p id="edHookErr" class="err small hidden">Up to 40 English letters, numbers, spaces and ! ? . , ' - only.</p>
     <div class="hookideas"><div class="row between nomargin"><span class="small muted">Ideas from this moment</span><button id="edIdeasMore" class="linkbtn small" type="button">Refresh</button></div>
       <ul id="edIdeas" class="ideas"><li class="muted small">Reading the moment…</li></ul></div>
     <label>Caption style <select id="edCap"><option value="">Channel default</option>${opts(d.cap_styles)}</select></label>
+    <div class="row tight posrow"><span class="small muted">Captions: <b id="edCapPosTxt">default place</b></span><button id="edCapPosReset" class="linkbtn small" type="button">Reset to default position</button></div>
+    <p class="muted small">Drag the hook or the captions on the video to move them; corners = size. Arrow keys move the selected text 1 px (Shift: 10 px).</p>
+    <button id="edPosDefault" class="btn small ghost" type="button" title="New clips of this channel get this hook and caption place and size">Use as my default for new clips</button>
     ${ed.words.length ? "" : '<p class="muted small">No captions text for this clip yet, so the caption preview is empty. Captions are made when you Save.</p>'}
     <h3 class="insp-h">Text</h3>
     <div class="row tight"><button id="edTxtAdd" class="btn small" type="button">+ Add text</button><span class="muted small">Drag it on the video; corners = size.</span></div>
@@ -885,7 +1045,15 @@ function edInspector(c, d) {
     edChange(`${x.checked ? "Turned on" : "Turned off"}: ${d.fx_names[x.dataset.cfx]}`, () => (ed.st.fx[x.dataset.cfx] = x.checked))));
   if ($("#edPost")) { $("#edPost").onclick = () => decide(ed.rootId, "post", () => {}, () => {}); $("#edSkip").onclick = () => decide(ed.rootId, "skip", () => {}, () => {}); }
   $("#edExport").onclick = () => (typeof openExport === "function" ? openExport(ed.rootId) : toast("Export comes in the next step."));
-  edTextWire(); edTextPanel(); edIdeas();
+  $("#edHookPosReset").onclick = () => { edChange("Hook back to its default place", () => (ed.st.hook_pos = null)); edPosPanel(); };
+  $("#edCapPosReset").onclick = () => { edChange("Captions back to their default place", () => (ed.st.cap_pos = null)); edPosPanel(); };
+  $("#edPosDefault").onclick = async () => {
+    const hp = ed.st.hook_pos || (ed.pv && ed.pv.hook && ed.pv.hook.pos) || null, cp = ed.st.cap_pos || (ed.pv && ed.pv.cap && ed.pv.cap.pos) || null;
+    try { await api(`/api/clips/${ed.rootId}/edits/textpos_default`, { method: "PUT", body: { hook_pos: ed.st.hook_pos ? hp : null, cap_pos: ed.st.cap_pos ? cp : null } });
+      toast(ed.st.hook_pos || ed.st.cap_pos ? "Saved: new clips of this channel get this hook and caption place and size." : "Saved: new clips of this channel use the normal places again.");
+    } catch (err) { toast(err.message, true); }
+  };
+  edTextWire(); edTextPanel(); edIdeas(); edPosPanel();
   $("#edIdeasMore").onclick = () => edIdeas();
 }
 async function edIdeas() {                          // 3 unique hooks from the moment's real details, each with why
@@ -964,6 +1132,7 @@ function txWire(el) {
   el.addEventListener("pointerdown", (e) => {
     e.preventDefault(); e.stopPropagation();
     const id = el.dataset.id, ly = txById(id); if (!ly) return;
+    if (ed.pvSel) pvSelect(null);
     if (ed.textSel !== id) { ed.textSel = id; edTextPanel(); edTextsShow(); edTimelineTexts(); }
     const ov = rectZ($("#edOv")), handle = e.target.closest(".txh"), start = edSnap();
     const x0 = cx(e), y0 = cy(e), lx = ly.x, ly0 = ly.y, size0 = ly.size, w0 = el.offsetWidth;
@@ -1060,6 +1229,7 @@ function edTextWire() {
 }
 document.querySelector(".ed-preview").addEventListener("pointerdown", (e) => {      // click beside a text = deselect it
   if (!e.target.closest(".txl") && ed.textSel) { ed.textSel = null; edTextPanel(); edTextsShow(); edTimelineTexts(); }
+  if (!e.target.closest(".pvsel") && ed.pvSel) pvSelect(null);
 });
 function txDelete() {
   const id = ed.textSel; if (!txById(id)) return;
@@ -1069,6 +1239,7 @@ function txDelete() {
 
 function edSyncInspector() {                        // inspector shows the current state (after undo / discard too)
   if (!$("#edLay")) return;
+  edPosPanel();
   $("#edLay").value = ed.st.layout; $("#edCap").value = ed.st.cap_style; $("#edHookOff").checked = ed.st.hook_off;
   if (document.activeElement !== $("#edHook")) $("#edHook").value = ed.st.hook;
   $$("#edFx [data-cfx]").forEach((x) => (x.checked = !!ed.st.fx[x.dataset.cfx]));

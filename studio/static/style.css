@@ -1153,7 +1153,18 @@ input[data-wem="5"] { width: 5em; } input[data-wem="6"] { width: 6em; } input[da
 .ov-img { position: absolute; left: 0; width: 100%; display: block; pointer-events: none; }
 .ov-img.anim { animation: ovhook .22s ease-out both; }
 @keyframes ovhook { from { opacity: 0; transform: translateY(calc(var(--u) * 18)); } to { opacity: 1; transform: none; } }
-.ov-cover { position: absolute; backdrop-filter: blur(10px) saturate(.9); -webkit-backdrop-filter: blur(10px) saturate(.9); background: rgb(0 0 0 / .18); border-radius: calc(var(--u) * 18); }
+/* 2026-11-21: no blurred cover any more. The old hook is hidden by playing a short copy made WITHOUT it (#edNoHook). */
+.ov-nohook { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill; pointer-events: none; background: #000; transition: transform .14s ease-out; }
+.ov-nohook.fx-punch { transform: scale(1.08); }
+.pvsel { position: absolute; pointer-events: auto; cursor: move; touch-action: none; border-radius: 4px; outline: 1.5px dashed transparent; outline-offset: 1px; }
+.pvsel:hover { outline-color: rgb(255 255 255 / .55); }
+.pvsel.sel { outline: 1.5px solid rgb(var(--accent-rgb) / .95); }
+.pvsel.sel .txh { display: block; }
+.pv-safe { position: absolute; border: 1px dashed rgb(255 255 255 / .28); pointer-events: none; border-radius: 2px; }
+.pv-guide { position: absolute; pointer-events: none; background: var(--sage, #C5FF50); z-index: 4; box-shadow: 0 0 0 .5px rgb(0 0 0 / .5); }
+.pv-guide.v { top: 0; bottom: 0; width: 1px; }
+.pv-guide.h { left: 0; right: 0; height: 1px; }
+.ov-img.ghost { opacity: .55; }
 #edVideo { transition: transform .14s ease-out; }
 #edVideo.fx-punch { transform: scale(1.08); }
 #edVideo.fx-shake { animation: ovshake .22s linear 2; }

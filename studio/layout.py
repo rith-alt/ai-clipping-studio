@@ -153,7 +153,8 @@ def build(cfg, face, hook, style=None, prof=None):
                     facecam_box={k: round(v, 4) for k, v in box.items()},
                     keep_panel_shape=bool(face.get("keep_shape")))
     if safe:
-        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": hook_reason}
+        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": hook_reason,
+                                  **({"pos": hook_pos_of(style)} if hook_pos_of(style) else {})}
     if prof:
         info["layout_profile"] = {"status": prof.get("status"), "layout": prof.get("layout"), "game_area": ga,
                                   "focus_x": focus, "note": prof.get("note", "")}
@@ -205,10 +206,11 @@ def build_viral(face, hook, style, prof):
     if box:
         info.update(top_px=viral.TOP_H, bottom_px=viral.BOT_H, facecam_box={k: round(v, 4) for k, v in box.items()})
     if safe:
-        hf, why = viral.headline_filter(safe, "facecam_edge" if used == "viral" else "top")
+        hp = viral.clean_pos((style or {}).get("hook_pos"))
+        hf, why = viral.headline_filter(safe, "facecam_edge" if used == "viral" else "top", hp)
         parts.append(f"[base]{hf}[vout]")
         info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why,
-                                  "neutral": viral.is_neutral(safe)}
+                                  "neutral": viral.is_neutral(safe), **({"pos": hp} if hp else {})}
     else:
         parts.append("[base]null[vout]")
     if prof:
@@ -382,9 +384,11 @@ def build_v2(kind, face, hook, style, prof, extra=None):
     if kind == "split":
         info.update(top_px=SPLIT_TOP, bottom_px=H - SPLIT_TOP, split="40/60")
     if safe:
-        hf, why = viral.headline_filter(safe, hook_anchor)
+        hp = viral.clean_pos((style or {}).get("hook_pos"))
+        hf, why = viral.headline_filter(safe, hook_anchor, hp)
         parts.append(f"[base]{hf}[vout]")
-        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why, "neutral": viral.is_neutral(safe)}
+        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why, "neutral": viral.is_neutral(safe),
+                                  **({"pos": hp} if hp else {})}
     else:
         parts.append("[base]null[vout]")
     if prof:
@@ -395,12 +399,21 @@ def build_v2(kind, face, hook, style, prof, extra=None):
     return ";".join(parts), info
 
 
+def hook_pos_of(style):
+    """Hook position/size set in the editor (or the channel's default), Viral look only. None = the layout's place."""
+    if not style or style.get("look") != "viral":
+        return None
+    import viral
+    return viral.clean_pos(style.get("hook_pos"))
+
+
 def hook_filter(hook, used, cfg, style=None, top_h=None):
     """drawtext filter for the hook (first 3 s) and the reason for its position."""
     style = style or {}
     if style.get("look") == "viral":
         import viral
-        return viral.headline_filter(hook_text(hook), "facecam_edge" if used == "viral" else "top")
+        return viral.headline_filter(hook_text(hook), "facecam_edge" if used == "viral" else "top",
+                                     viral.clean_pos(style.get("hook_pos")))
     safe = hook_text(hook)
     top_h = top_h or top_px(cfg)
     # 72 like the VOD clips for short hooks, smaller for long ones so they fit 1080 px (Arial Bold ~0.62 x size)

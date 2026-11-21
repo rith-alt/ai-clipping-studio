@@ -127,6 +127,8 @@ worker.extra["channel_sort"] = channels.sort_all_job
 worker.extra["recut"] = smartlen.recut_job
 import editsave  # noqa: E402
 worker.extra["edit_save"] = editsave.save_job
+import editpreview  # noqa: E402
+worker.extra["edit_nohook"] = editpreview.nohook_job   # editor: first seconds without the old hook (small job)
 worker.extra["postpack"] = postpack.postpack_job
 worker.extra["layout_detect"] = layoutprof.detect_job
 worker.extra["layout_check"] = layoutprof.check_job
@@ -900,6 +902,43 @@ def preview_png(key, part):
     if png is None:
         abort(404)
     return Response(png, mimetype="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/clips/<int:cid>/edits/nohook")
+def nohook_edits(cid):
+    """Editor: make (once) the first seconds of this clip without the old hook, so the new hook shows cleanly."""
+    import editpreview
+    c, _ = clip_or_404(cid)
+    return ok(nohook=editpreview.nohook_request(worker, c))
+
+
+@app.get("/api/clips/<int:cid>/edits/nohook")
+def nohook_state(cid):
+    import editpreview
+    c, _ = clip_or_404(cid)
+    root = store.family_root(c) or c
+    return ok(nohook=editpreview.nohook_status(editsave.clean_of(editsave.shown(root))))
+
+
+@app.get("/edpreview/nohook/<int:cid>.mp4")
+def nohook_media(cid):
+    import editpreview
+    c, _ = clip_or_404(cid)
+    f = editpreview.nohook_file(c)
+    if not f.exists():
+        abort(404)
+    return send_file(f, mimetype="video/mp4", conditional=True, max_age=0)
+
+
+@app.put("/api/clips/<int:cid>/edits/textpos_default")
+def textpos_default(cid):
+    """Editor: "Use as my default for new clips": this hook + caption position/size for new clips of this channel."""
+    import channels
+    c, _ = clip_or_404(cid)
+    root = store.family_root(c) or c
+    d = body()
+    val = channels.set_text_pos_default(root.get("channel"), d.get("hook_pos"), d.get("cap_pos"))
+    return ok(saved=val)
 
 
 @app.post("/api/clips/<int:cid>/edits/discard")

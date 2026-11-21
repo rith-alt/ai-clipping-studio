@@ -190,7 +190,7 @@ def style(cid, look=None):
                 "look": "viral", "hook_mode": "chat",
                 "hook_fontfile": hook_fontfile(viral.FONTS[viral.font_name()][0]), "hook_color": "#FFFFFF",
                 "hook_key_color": viral.YELLOW, "layout": None, "sound_dir": (ch or {}).get("sound_dir") or "",
-                "captions": viral.caption_cfg()}
+                "captions": viral.caption_cfg(), **text_pos_default(ch["id"] if ch else None)}
     if not ch:
         return None
     return {"look": "classic", "channel": ch["id"], "name": ch["name"], "hook_mode": ch["hook_mode"],
@@ -200,6 +200,26 @@ def style(cid, look=None):
                          "caption_color": ch["cap_color"], "caption_highlight": ch["cap_highlight"],
                          "caption_outline": ch["cap_outline"], "caption_words": ch["cap_words"],
                          "caption_effect": ch.get("cap_effect") or EFFECT_DEFAULTS.get(ch["id"], "pop")}}
+
+
+def text_pos_default(cid):
+    """Your default hook / caption position + size for NEW clips of this channel (editor: "Use as my default for
+    new clips"). {"hook_pos": {x, y, s}, "cap_pos": {x, y, s}}, only the ones you set. Viral look only."""
+    import viral
+    d = store.get_setting(f"text_pos_default:{cid or 'unsorted'}", None) or {}
+    out = {}
+    for k in ("hook_pos", "cap_pos"):
+        v = viral.clean_pos(d.get(k)) if isinstance(d, dict) else None
+        if v:
+            out[k] = v
+    return out
+
+
+def set_text_pos_default(cid, hook_pos, cap_pos):
+    import viral
+    val = {k: v for k, v in (("hook_pos", viral.clean_pos(hook_pos)), ("cap_pos", viral.clean_pos(cap_pos))) if v}
+    store.set_setting(f"text_pos_default:{cid or 'unsorted'}", val)
+    return val
 
 
 def hook_fontfile(name):
@@ -527,6 +547,8 @@ def remake_job(worker, jid, p):
         hook = ""
     if p.get("hook"):
         st = {**st, "hook_forced": True}                    # your chosen/typed hook is shown even on a no-hook channel
+    if p.get("hook_pos"):                                   # editor: you moved / resized the hook
+        st = {**st, "hook_pos": p["hook_pos"]}
     if p.get("hook_off"):                                   # editor: you removed the hook
         hook, st = "", {**st, "hook_mode": "none", "hook_forced": False}
     variant = p.get("variant") or "remake"

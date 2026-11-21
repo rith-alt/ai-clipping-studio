@@ -103,11 +103,32 @@ def _lines(words, font, max_w):
     return best[1] if best else None
 
 
-def headline_layout(text, anchor="facecam_edge"):
+# Safe area of the 9:16 frame for text you move in the editor (1080x1920 px): left, top, right, bottom.
+# Bottom = 80% (the apps cover the lowest ~20% with buttons and the caption), top 5%, 40 px at the sides.
+SAFE = (40, 96, 1040, 1536)
+
+
+def clean_pos(p):
+    """A position/size you set in the editor: {x, y (centre, 0-1 of the frame), s (size, 1 = default)} or None."""
+    if not isinstance(p, dict):
+        return None
+    try:
+        x, y, s = float(p.get("x")), float(p.get("y")), float(p.get("s", 1) or 1)
+    except (TypeError, ValueError):
+        return None
+    if not all(v == v and abs(v) < 1e6 for v in (x, y, s)):     # NaN / silly numbers
+        return None
+    return {"x": round(min(1.0, max(0.0, x)), 5), "y": round(min(1.0, max(0.0, y)), 5),
+            "s": round(min(2.5, max(0.4, s)), 3)}
+
+
+def headline_layout(text, anchor="facecam_edge", pos=None):
     """Where every word of the headline goes (1080x1920 px): used by the render (headline_filter) AND by the editor's
     live preview (editsave.py), so the preview is drawn exactly like the final video. None if there is no text.
     anchor 'facecam_edge': the block sits over the lower edge of the 640 px facecam panel.
-    anchor 'top': no facecam panel; the block starts at the top safe margin (8%)."""
+    anchor 'top': no facecam panel; the block starts at the top safe margin (8%).
+    pos: moved/resized by you in the editor ({x, y, s}, see clean_pos): the block's centre goes there and the
+    letters are s times the default size; it always stays inside SAFE (made smaller if it would not fit)."""
     from PIL import ImageFont
     words = text.split()
     if not words:
@@ -124,12 +145,38 @@ def headline_layout(text, anchor="facecam_edge"):
         size -= 6
     if not lines:                                   # very long words: smallest size, one word per line max 2 lines
         lines = [words[:len(words) // 2 or 1], words[len(words) // 2 or 1:]]
+    pos = clean_pos(pos)
+    if pos and abs(pos["s"] - 1) > 0.001:           # your size: s x the default, as long as it fits the safe area
+        safe_w = SAFE[2] - SAFE[0]
+        want = max(40, min(320, round(size * pos["s"])))
+        while True:
+            f2 = ImageFont.truetype(str(ff), want)
+            l2 = _lines(words, f2, safe_w - 2 * (max(6, round(want / 11)) + 2))
+            if l2 or want <= 40:
+                break
+            want -= 4
+        if l2:
+            size, font, lines = want, f2, l2
     bw = max(6, round(size / 11))
     asc, desc = font.getmetrics()
     cap = font.getbbox("H")[3] - font.getbbox("H")[1]
     line_h = round(cap * 1.18)
     block_h = line_h * (len(lines) - 1) + cap
-    if anchor == "facecam_edge":
+    cx = 540.0
+    if pos:                                         # your place: centre at x, y, kept inside the safe area
+        sp0 = font.getlength(" ")
+        block_w = max(sum(font.getlength(w) for w in ln) + sp0 * (len(ln) - 1) for ln in lines)
+        # x, y = centre of the drawn box (outline + room under the letters), the same box the editor shows
+        edge = max(6, round(size / 11)) + (2 if store.get_setting("fx_hook_anim", True) else 0) + 4
+        low = round(size * 0.12)
+        half_w, half_h = block_w / 2 + edge, (block_h + low) / 2 + edge
+        cx = min(SAFE[2] - half_w, max(SAFE[0] + half_w, pos["x"] * 1080))
+        cy = min(SAFE[3] - half_h, max(SAFE[1] + half_h, pos["y"] * 1920))
+        if half_w * 2 > SAFE[2] - SAFE[0]:
+            cx = 540.0
+        top = round(cy - (block_h + low) / 2)
+        why = f"placed by you in the editor (centre {cx:.0f}, {cy:.0f}; first 3 s)"
+    elif anchor == "facecam_edge":
         top = TOP_H - block_h // 2                  # centred on the facecam/gameplay line: covers less of the face
         why = "centred on the facecam's lower edge (first 3 s)"
     elif anchor.startswith("y:"):                   # layouts v2: the layout says where the free space is
@@ -146,7 +193,7 @@ def headline_layout(text, anchor="facecam_edge"):
     out, idx = [], 0
     for li, ln in enumerate(lines):
         lw = sum(font.getlength(w) for w in ln) + sp * (len(ln) - 1)
-        x = (1080 - lw) / 2
+        x = cx - lw / 2
         # drawtext puts the text's top at y using the font ascent: shift so all capitals share one baseline
         y_cap_top = top + li * line_h
         y = y_cap_top - (asc - cap)
@@ -155,13 +202,14 @@ def headline_layout(text, anchor="facecam_edge"):
             x += font.getlength(w) + sp
             idx += 1
     return {"words": out, "size": size, "bw": bw, "anim": anim, "font": str(ff), "top": top, "block_h": block_h,
-            "cap": cap, "asc": asc, "why": f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"}
+            "cap": cap, "asc": asc, "pos": pos,
+            "why": f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"}
 
 
-def headline_filter(text, anchor="facecam_edge"):
+def headline_filter(text, anchor="facecam_edge", pos=None):
     """drawtext filters (one per word, so one word can be yellow) and the reason for the placement."""
     import channels
-    g = headline_layout(text, anchor)
+    g = headline_layout(text, anchor, pos)
     if not g:
         return "null", ""
     fontfile = channels.hook_fontfile(FONTS[font_name()][0])

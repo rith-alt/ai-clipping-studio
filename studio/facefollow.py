@@ -125,7 +125,8 @@ def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, prof=
     if safe:
         hf, why = layout.hook_filter(safe, "centre", cfg, style)
         parts.append(f"[base]{hf}[vout]")
-        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why + " (face-follow: top safe margin)"}
+        info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why + " (face-follow: top safe margin)",
+                                  **({"pos": layout.hook_pos_of(style)} if layout.hook_pos_of(style) else {})}
     else:
         parts.append("[base]null[vout]")
     args = ["-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "0:a:0?", "-map_chapters", "-1",
