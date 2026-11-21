@@ -1277,3 +1277,6 @@ input[data-wem="5"] { width: 5em; } input[data-wem="6"] { width: 6em; } input[da
 .emo-cell img { width: 26px; height: 26px; }
 .emo-none { grid-column: 1 / -1; padding: 12px 4px; }
 .emo-foot { margin: 0; }
+
+/* text layer: box colour + strength only matter with the box on (2026-11-21) */
+#edTxtEd input:disabled { opacity: .35; cursor: not-allowed; }

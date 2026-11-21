@@ -1009,7 +1009,8 @@ function edInspector(c, d) {
       <label>Size <b id="edTxtSizeV"></b> <input id="edTxtSize" type="range" min="20" max="420" step="2"></label>
       <div class="row tight"><label class="grow">Outline <b id="edTxtOlV"></b> <input id="edTxtOl" type="range" min="0" max="24"></label>
         <label>Colour <input id="edTxtOlColor" type="color"></label></div>
-      <div class="row tight"><label class="check small"><input id="edTxtBox" type="checkbox"> Background box</label>
+      <label class="check small" title="A soft dark shadow under the letters, so white text stays readable on bright scenes (nothing behind the emoji)"><input id="edTxtShadow" type="checkbox"> Soft shadow</label>
+      <div class="row tight"><label class="check small" title="Off by default: no box behind the text"><input id="edTxtBox" type="checkbox"> Background box</label>
         <input id="edTxtBoxColor" type="color" aria-label="Box colour"><label class="grow small">Box strength <input id="edTxtBoxOp" type="range" min="0" max="100"></label></div>
       <div class="row tight"><label>Shows from (s) <input id="edTxtA" type="number" step="0.1" data-wem="6"></label><label>to (s) <input id="edTxtB" type="number" step="0.1" data-wem="6"></label></div>
       <div class="row tight"><button id="edTxtHereA" class="btn small ghost" type="button">Start at playhead</button><button id="edTxtHereB" class="btn small ghost" type="button">End at playhead</button></div>
@@ -1076,7 +1077,7 @@ async function edIdeas() {                          // 3 unique hooks from the m
 // Times in the editor are clip times (0 = start of this file); the server keeps source times (like start/end).
 const txCopy = (l) => (l || []).map((t) => ({ ...t }));
 const txById = (id) => ed.st.texts.find((t) => t.id === id);
-const TX_STYLE = ["text", "font", "size", "color", "outline", "outline_color", "box", "box_color", "box_opacity"];
+const TX_STYLE = ["text", "font", "size", "color", "outline", "outline_color", "shadow", "box", "box_color", "box_opacity"];
 function txNewId() { let i = ed.st.texts.length + 1; while (txById(`t${i}`)) i++; return `t${i}`; }
 function txAdd() {
   const v = edV(), a = Math.min(Math.max(v.currentTime, Math.max(0, ed.inT)), Math.min(ed.outT, ed.dur) - 0.5);
@@ -1200,6 +1201,8 @@ function edTextPanel() {                            // the Text box in the side 
   set("#edTxtText", ly.text); set("#edTxtFont", ly.font); set("#edTxtSize", ly.size); set("#edTxtColor", ly.color.toLowerCase());
   set("#edTxtOl", ly.outline); set("#edTxtOlColor", ly.outline_color.toLowerCase()); set("#edTxtBox", ly.box);
   set("#edTxtBoxColor", ly.box_color.toLowerCase()); set("#edTxtBoxOp", Math.round(ly.box_opacity * 100));
+  set("#edTxtShadow", ly.shadow !== false);
+  $("#edTxtBoxColor").disabled = $("#edTxtBoxOp").disabled = !ly.box;     // colour + strength only matter with the box on
   set("#edTxtA", ly.a.toFixed(2)); set("#edTxtB", ly.b.toFixed(2));
   $("#edTxtSizeV").textContent = ly.size; $("#edTxtOlV").textContent = ly.outline;
 }
@@ -1214,6 +1217,7 @@ function edTextWire() {
   bind("#edTxtOl", "outline", "Changed the outline", Number);
   bind("#edTxtOlColor", "outline_color", "Changed the outline colour", (v) => v.toUpperCase());
   bind("#edTxtBox", "box", "Background box", Boolean);
+  bind("#edTxtShadow", "shadow", "Soft shadow", Boolean);
   bind("#edTxtBoxColor", "box_color", "Changed the box colour", (v) => v.toUpperCase());
   bind("#edTxtBoxOp", "box_opacity", "Changed the box strength", (v) => Number(v) / 100);
   const time = (id, key) => $(id).addEventListener("change", () => { const ly = txById(ed.textSel); if (!ly) return;

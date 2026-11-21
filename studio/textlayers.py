@@ -4,8 +4,8 @@ One drawing function (draw) makes the picture of a text layer. The editor previe
 and Save puts the SAME picture (full size) over the video with ffmpeg, at the same place and times, so the final
 video looks like the preview. Fonts are the files bundled with the studio (nothing needs to be installed).
 
-A layer: {id, text, font, size (px in the 1080x1920 frame), color, outline (px), outline_color, box (bool),
-box_color, box_opacity (0-1), x, y (centre of the text, 0-1 of the frame), a, b (seconds on the source timeline,
+A layer: {id, text, font, size (px in the 1080x1920 frame), color, outline (px), outline_color, shadow (bool, default
+on), box (bool, default OFF), box_color, box_opacity (0-1), x, y (centre of the text, 0-1 of the frame), a, b (seconds on the source timeline,
 the same clock as the clip's start/end)}.
 """
 import hashlib
@@ -31,7 +31,10 @@ PREVIEW_SCALE = 0.5
 _HEX = re.compile(r"^#?[0-9A-Fa-f]{6}$")
 _PNG = {}                                    # style key -> (png bytes, full-size w, h)
 DEFAULT = {"text": "Your text", "font": "Anton", "size": 110, "color": "#FFFFFF", "outline": 8,
-           "outline_color": "#000000", "box": False, "box_color": "#000000", "box_opacity": 0.6, "x": 0.5, "y": 0.5}
+           "outline_color": "#000000", "shadow": True, "box": False, "box_color": "#000000", "box_opacity": 0.6,
+           "x": 0.5, "y": 0.5}
+# 2026-11-21: NO box behind the text by default (white letters + clean outline + soft shadow, emoji with nothing
+# behind them). The box is an option you turn on per layer (colour + strength); only box == true draws one.
 
 
 def fonts():
@@ -72,7 +75,8 @@ def clean(layers):
         out.append({"id": re.sub(r"[^A-Za-z0-9_-]", "", str(d.get("id") or f"t{i + 1}"))[:16] or f"t{i + 1}",
                     "text": text, "font": font, "size": int(_num(d.get("size"), 20, 420, 110)),
                     "color": _hex(d.get("color"), "#FFFFFF"), "outline": int(_num(d.get("outline"), 0, 24, 8)),
-                    "outline_color": _hex(d.get("outline_color"), "#000000"), "box": bool(d.get("box")),
+                    "outline_color": _hex(d.get("outline_color"), "#000000"), "box": d.get("box") is True,
+                    "shadow": d.get("shadow") is not False,
                     "box_color": _hex(d.get("box_color"), "#000000"),
                     "box_opacity": round(_num(d.get("box_opacity"), 0, 1, 0.6), 2),
                     "x": round(_num(d.get("x"), 0, 1, 0.5), 5), "y": round(_num(d.get("y"), 0, 1, 0.5), 5),
@@ -80,7 +84,9 @@ def clean(layers):
     return out
 
 
-STYLE_KEYS = ("text", "font", "size", "color", "outline", "outline_color", "box", "box_color", "box_opacity")
+STYLE_KEYS = ("text", "font", "size", "color", "outline", "outline_color", "shadow", "box", "box_color",
+              "box_opacity")
+SHADOW_DY, SHADOW_BLUR, SHADOW_ALPHA = 0.035, 0.035, 150      # soft drop shadow under the letters (x font size)
 
 
 def style_key(layer):
@@ -122,7 +128,8 @@ def draw(layer, scale=1.0):
     line_h = max(asc + desc, asc + (epx - cap) / 2 if any(emoji.has(ln) for ln in lines) else 0) + 2 * ol
     line_h = round(line_h)
     widths = [round(b[2] - b[0]) for b in boxes]
-    pad = round(size * 0.28) if layer["box"] else round(size * 0.06) + ol
+    sh = bool(layer.get("shadow", True))
+    pad = round(size * 0.28) if layer["box"] else round(size * 0.06) + ol + (round(size * 0.09) if sh else 0)
     W = max(widths) + 2 * pad
     H = line_h * len(lines) + gap * (len(lines) - 1) + 2 * pad
     im = Image.new("RGBA", (max(2, W), max(2, H)), (0, 0, 0, 0))
@@ -130,11 +137,23 @@ def draw(layer, scale=1.0):
     if layer["box"]:
         dr.rounded_rectangle([0, 0, W - 1, H - 1], radius=round(size * 0.22),
                              fill=_rgba(layer["box_color"], round(255 * layer["box_opacity"])))
-    y = pad
+    places, y = [], pad
     for ln, bb, w in zip(lines, boxes, widths):
         x = (W - w) / 2 - bb[0]
-        base = y + ol + asc
-        for r in (emoji.runs(ln, f, x) if emoji.has(ln) else [{"t": ln, "x": x}]):
+        places.append((y + ol + asc, emoji.runs(ln, f, x) if emoji.has(ln) else [{"t": ln, "x": x}]))
+        y += line_h + gap
+    if sh:                                                  # soft shadow under the letters only (not the emoji)
+        from PIL import ImageFilter
+        shade = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ds, dy = ImageDraw.Draw(shade), size * SHADOW_DY
+        for base, runs in places:
+            for r in runs:
+                if "t" in r:
+                    ds.text((r["x"], base + dy), r["t"], font=f, anchor="ls", fill=(0, 0, 0, SHADOW_ALPHA),
+                            stroke_width=ol, stroke_fill=(0, 0, 0, SHADOW_ALPHA))
+        im.alpha_composite(shade.filter(ImageFilter.GaussianBlur(max(1.0, size * SHADOW_BLUR))))
+    for base, runs in places:
+        for r in runs:
             if "e" in r:
                 em = emoji.image(r["e"], r["px"])
                 if em is not None:
@@ -142,7 +161,6 @@ def draw(layer, scale=1.0):
                 continue
             dr.text((r["x"], base), r["t"], font=f, anchor="ls", fill=_rgba(layer["color"]),
                     stroke_width=ol, stroke_fill=_rgba(layer["outline_color"]))
-        y += line_h + gap
     return im, im.width / scale, im.height / scale
 
 

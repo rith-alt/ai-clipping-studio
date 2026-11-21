@@ -41,7 +41,7 @@ LOOKS = {"viral": "Viral (default): facecam top third, gameplay fills the rest, 
 FIELDS = ["name", "profile", "tone", "hashtags", "gta_hashtags", "title_style", "hook_mode", "hook_font", "hook_color",
           "cap_font", "cap_size", "cap_color", "cap_highlight", "cap_outline", "cap_words", "sound_dir", "layout",
           "cap_effect", "look"]
-EFFECT_DEFAULTS = {1: "clean", 2: "pop", 3: "box"}
+EFFECT_DEFAULTS = {1: "clean", 2: "pop", 3: "pop"}     # 2026-11-21: no box by default
 DEFAULTS = [
     {"id": 1, "name": "Highlights", "profile": "Beautiful, impressive or calm moments worth watching again.",
      "tone": "Calm and visual. Short titles that describe the scene. No shouting, no clickbait.",
@@ -60,7 +60,7 @@ DEFAULTS = [
      "hashtags": "#didyouknow #tips #bestmoments", "gta_hashtags": "",
      "title_style": "explain", "hook_mode": "chat", "hook_font": "Arial Black", "hook_color": "#35D0FF",
      "cap_font": "Arial Black", "cap_size": 72, "cap_color": "#FFFFFF", "cap_highlight": "#35D0FF",
-     "cap_outline": "#001A33", "cap_words": 4, "sound_dir": "", "layout": "default", "cap_effect": "box", "look": "viral"},
+     "cap_outline": "#001A33", "cap_words": 4, "sound_dir": "", "layout": "default", "cap_effect": "pop", "look": "viral"},
 ]
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 HASH_RE = re.compile(r"^#[^\W][\w]{0,49}$")
@@ -88,6 +88,12 @@ def init_db():
             con.execute("UPDATE channels SET hook_mode='chat' WHERE id=1 AND hook_mode='none' AND tone=?",
                         (DEFAULTS[0]["tone"],))
             con.execute("INSERT OR REPLACE INTO settings VALUES ('hooks_v2_ch1', 'true')")
+        if not con.execute("SELECT value FROM settings WHERE key='nobox_default_ch3'").fetchone():
+            # 2026-11-21: no box behind caption words by default. Channel 3's PRE-SET Classic caption look was "box";
+            # it becomes "pop" once, only while it is still that pre-set (a look you picked yourself is kept after).
+            con.execute("UPDATE channels SET cap_effect='pop' WHERE id=3 AND cap_effect='box' AND cap_highlight=?",
+                        (DEFAULTS[2]["cap_highlight"],))
+            con.execute("INSERT OR REPLACE INTO settings VALUES ('nobox_default_ch3', 'true')")
         cols = {r[1] for r in con.execute("PRAGMA table_info(clips)")}
         for col, typ in (("channel", "INTEGER"), ("channel_src", "TEXT NOT NULL DEFAULT ''"), ("channel_hint", "TEXT")):
             if col not in cols:
