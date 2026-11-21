@@ -21,6 +21,12 @@ def main():
     import app  # noqa: F401  (runs the database creation/migrations on the copy)
     import store
     store.get_setting("pw_hash")
+    import emoji                         # the bundled emoji pictures are there and readable (both styles)
+    if [k for k, s in emoji.split("GG 🔥🇮🇳") if k == "e"] != ["e", "e"]:
+        raise RuntimeError("emoji list (studio/emoji/emoji.json) missing or broken")
+    for st in emoji.STYLES:
+        if emoji.image("🔥", 32, st) is None or not (emoji.DIR / st / "1f525.png").exists():
+            raise RuntimeError(f"emoji pictures for {st} are missing (studio/emoji/{st})")
     print("SELFTEST OK", flush=True)
 
 

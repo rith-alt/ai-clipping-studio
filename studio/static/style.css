@@ -1250,3 +1250,30 @@ input[data-wem="5"] { width: 5em; } input[data-wem="6"] { width: 6em; } input[da
   background: var(--input); color: var(--text); cursor: pointer; font: inherit; }
 .idea b { font-size: 12.5px; letter-spacing: .02em; } .idea span { font-size: 11.5px; color: var(--muted); }
 .idea:hover, .idea:focus-visible { border-color: var(--gold); }
+
+/* ---------- emoji picker (2026-11-21) ---------- */
+.emo-wrap { display: flex; align-items: center; gap: 4px; width: 100%; }
+.emo-wrap > input, .emo-wrap > textarea { flex: 1; min-width: 0; }
+.emo-wrap.ta { align-items: flex-start; }
+.emo-btn { flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border-radius: var(--r-ctl, 8px);
+  background: var(--input); border: 1px solid var(--line); cursor: pointer; }
+.emo-btn:hover { border-color: rgb(var(--accent-rgb) / .45); background: rgb(var(--accent-rgb) / .08); }
+.emo-btn img { width: 18px; height: 18px; }
+.emo-pop { position: fixed; z-index: 400; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--elev);
+  border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / .55); }
+.emo-pop.hidden { display: none; }
+.emo-head { display: flex; gap: 6px; }
+.emo-search { flex: 1; min-width: 0; }
+.emo-style { width: auto; max-width: 150px; }
+.emo-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding-bottom: 4px; overflow-x: auto; }
+.emo-tab { flex: none; width: 32px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; cursor: pointer; opacity: .65; }
+.emo-tab img { width: 20px; height: 20px; }
+.emo-tab:hover { opacity: 1; background: var(--hover); }
+.emo-tab.active { opacity: 1; background: rgb(var(--accent-rgb) / .14); box-shadow: inset 0 -2px 0 var(--gold); }
+.emo-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); align-content: start; gap: 2px; }
+.emo-cell { width: 100%; aspect-ratio: 1; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.emo-cell:hover, .emo-cell:focus-visible { background: var(--hover); outline: none; }
+.emo-cell img { width: 26px; height: 26px; }
+.emo-none { grid-column: 1 / -1; padding: 12px 4px; }
+.emo-foot { margin: 0; }

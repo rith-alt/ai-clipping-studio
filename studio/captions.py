@@ -243,6 +243,7 @@ def caption_job(worker, jid, p):
         if not words:
             return "done", f"No speech found in {src.name}, so no captioned version was made.", {}
         groups = group_words(words, cfg["caption_words"])
+        emoji_uses = []
         engine = cfg.get("caption_engine", "v2")
         effect = cfg.get("caption_effect", "pop")
         tdata = {"clip": src.name, "model": model.name, "language": lang, "caption_output": output,
@@ -300,7 +301,12 @@ def caption_job(worker, jid, p):
             engine_info["note"] = "translated phrases timed to the speech, not word by word"
         elif engine == "v2":
             import captions_v2
-            ass_text, engine_info = captions_v2.make_ass(words, cfg, effect)
+            cap_events = []
+            ass_text, engine_info = captions_v2.make_ass(words, cfg, effect, events=cap_events)
+            emoji_uses = captions_v2.emoji_uses(cap_events, engine_info.pop("draw", None))   # colour emoji pictures
+            if emoji_uses:
+                import emoji
+                engine_info["emoji"] = f"{len(emoji_uses)} emoji pictures ({emoji.style()})"
         else:
             ass_text, engine_info = make_ass(groups, cfg), {"engine": "classic", "font": cfg.get("caption_font")}
         ass.write_text(ass_text, "utf-8")
@@ -317,7 +323,12 @@ def caption_job(worker, jid, p):
         import captions_v2
         fdir = captions_v2.fontsdir_arg(src.parent)  # fonts in studio\fonts, not installed in Windows
         vf = f"ass={ass.name}" + (f":fontsdir={fdir}" if fdir else "")
-        fxp = viralfx.plan(src, words, info, dur, info.get("fx"), seed=str(c["id"]))
+        if emoji_uses:                                  # emoji pictures on the places the caption lines keep free
+            import emoji
+            ch = emoji.overlay_chain("cap_txt", emoji_uses, "ce")
+            if ch:
+                vf = f"{vf}[cap_txt];{ch}"
+        fxp =viralfx.plan(src, words, info, dur, info.get("fx"), seed=str(c["id"]))
         extra_in = [x for f in fxp["inputs"] for x in ("-i", str(f))]
         if fxp["vf"] or fxp["afilter"]:                 # viral effects: zoom/shake before the captions, sound mixed
             graph = f"[0:v]{fxp['vf'] + ',' if fxp['vf'] else ''}{vf}[v]" + (";" + fxp["afilter"] if fxp["afilter"] else "")

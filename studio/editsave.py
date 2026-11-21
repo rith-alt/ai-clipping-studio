@@ -161,7 +161,7 @@ def clean_state(c, d, check_range=True):
     if layout and layout not in postworthy.LAYOUTS:
         raise store.Bad("Unknown layout.")
     hook_off = bool(d.get("hook_off"))
-    hook = "" if hook_off else store.parse_hook(str(d.get("hook") or ""))
+    hook = "" if hook_off else store.parse_hook(str(d.get("hook") or ""), emoji_ok=True)
     cap = str(d.get("cap_style") or "")
     if cap and cap not in captions_v2.EFFECTS:
         raise store.Bad("Unknown caption style.")

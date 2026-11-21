@@ -15,7 +15,7 @@ from editsave import _info, _words, clean_of, clean_state, shown
 PREVIEW_SCALE = 0.5                  # pictures at half size (the preview is much smaller than 1080 px anyway)
 # Measured against real rendered frames (2026-11-20, Anton viral captions, 3 moments): libass draws the letters 2%
 # smaller, 13 px lower (at size 202) and 4 px further right than a plain FreeType drawing of the same line.
-LIBASS_SIZE, LIBASS_DY, LIBASS_DX = 0.98, 0.064, 4
+from captions_v2 import LIBASS_DX, LIBASS_DY, LIBASS_SIZE  # noqa: E402,F401  (moved there: shared with the burn)
 _PREV = {}                           # key -> preview data (the last few)
 _PNG = {}                            # (key, part) -> PNG bytes
 
@@ -89,8 +89,9 @@ def preview(c, state):
     words = [] if burned else _words(best, clean)
     cfg, look = caption_cfg(root, clean, s)
     anchor = _anchor(ic)
+    import emoji
     sig = json.dumps([root["id"], clean["id"], {k: v for k, v in s.items() if k not in ("start", "end")}, len(words),
-                      words[-1]["b"] if words else 0, cfg, anchor, look], sort_keys=True, default=str)
+                      words[-1]["b"] if words else 0, cfg, anchor, look, emoji.style()], sort_keys=True, default=str)
     key = hashlib.sha1(sig.encode()).hexdigest()[:16]
     if key not in _PREV:
         events, draw = [], None
@@ -173,32 +174,10 @@ def caption_png(key, i):
         return None
     d, ev, S = p["draw"], p["events"][i], PREVIEW_SCALE
     size = d["size"]
-    path = captions_v2.FONT_FILES.get(d["family"])
-    m = captions_v2._font_metric(d["family"])
-    em, bold = (m[1], m[2]) if m else (0.8, 0.0)       # libass: ascent+descent = the font size; faux bold widening
+    bold = captions_v2._em(d["family"])[1]              # libass: ascent+descent = the font size; faux bold widening
     W, H = round(1080 * S), round(round(size * 2.8) * S)
-
-    def font(scale):
-        if path and path.exists():
-            return ImageFont.truetype(str(path), max(4, round(size * em * scale * S * LIBASS_SIZE)))
-        return ImageFont.load_default()
-    try:
-        emo_font = ImageFont.truetype(r"C:\Windows\Fonts\seguiemj.ttf", max(4, round(size * em * S)))
-    except OSError:
-        emo_font = None
-    items, x = [], 0.0
-    space = font(1.0).getlength(" ")
-    for part in ev["parts"]:
-        f = font(part["scale"])
-        wd = f.getlength(part["t"]) + len(part["t"]) * bold * size * part["scale"] * S * LIBASS_SIZE
-        items.append((part, f, x, wd))
-        x += wd + space
-        if part.get("emoji") and emo_font:
-            x += emo_font.getlength(part["emoji"]) + space
-    x0 = ev.get("x", 540) * S - (x - space) / 2 + LIBASS_DX * S     # the line is centred where the captions are
-    asc = max(f.getmetrics()[0] for _, f, _, _ in items)
-    tall = max(sum(f.getmetrics()) for _, f, _, _ in items)
-    base = H / 2 - tall / 2 + asc + LIBASS_DY * size * S  # alignment 5: the line box is centred on y
+    # same places as the burn (captions_v2.line_layout): words, and the colour emoji pictures
+    items, x0, base, spots = captions_v2.line_layout(d, ev, S)
     effect = d["effect"]
     edge = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     de = ImageDraw.Draw(edge)
@@ -232,11 +211,11 @@ def caption_png(key, i):
         col = d["text"] if part["kind"] == "plain" else \
             d["on_box"] if (effect == "box" and part["kind"] == "active") else d["hi"]
         dt.text((x0 + px, base), part["t"], font=f, anchor="ls", fill=_rgb(col), stroke_width=fb, stroke_fill=_rgb(col))
-        if part.get("emoji") and emo_font:
-            try:
-                dt.text((x0 + px + wd + space, base), part["emoji"], font=emo_font, anchor="ls", embedded_color=True)
-            except Exception:
-                pass
+    import emoji
+    for sp in spots:                                      # 3) colour emoji (the same pictures the burn overlays)
+        em_im = emoji.image(sp["e"], sp["px"])
+        if em_im is not None:
+            im.alpha_composite(em_im, (round(sp["x"]), round(sp["y"])))
     _PNG[(key, i)] = _png(im)
     return _PNG[(key, i)]
 
@@ -256,9 +235,16 @@ def hook_png(key):
     im = Image.new("RGBA", (round(1080 * S), round(bx[3] * S)), (0, 0, 0, 0))
     dr = ImageDraw.Draw(im)
     f = ImageFont.truetype(g["font"], round(g["size"] * S))
+    import emoji
     for w in g["words"]:
-        dr.text((w["x"] * S, (w["y"] - bx[1]) * S), w["t"], font=f, anchor="la",
-                fill=viral.YELLOW if w["key"] else "#FFFFFF", stroke_width=round(g["bw"] * S), stroke_fill="#000000")
+        for r in w.get("parts") or [{"t": w["t"], "x": w["x"]}]:
+            if "e" in r:                                  # the same emoji picture the render overlays
+                em = emoji.image(r["e"], r["px"] * S)
+                if em is not None:
+                    im.alpha_composite(em, (round(r["x"] * S), round((r["y"] - bx[1]) * S)))
+                continue
+            dr.text((r["x"] * S, (w["y"] - bx[1]) * S), r["t"], font=f, anchor="la",
+                    fill=viral.YELLOW if w["key"] else "#FFFFFF", stroke_width=round(g["bw"] * S), stroke_fill="#000000")
     _PNG[(key, "hook")] = _png(im)
     return _PNG[(key, "hook")]
 

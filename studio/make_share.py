@@ -19,7 +19,8 @@ ALLOW_FILES = ["requirements.txt", "start_studio.bat", "setup_studio.bat", "THIR
                "SETUP_FOR_FRIEND.md", "chat-clips-safe.mjs", "README.md", ".gitignore", "update.bat",
                "studio/requirements.txt"]
 ALLOW_GLOBS = ["studio/*.py", "studio/static/*.html", "studio/static/*.js", "studio/static/*.css",
-               "studio/fonts/*.ttf", "studio/fonts/licenses/*.txt", "studio/data/*.json"]
+               "studio/fonts/*.ttf", "studio/fonts/licenses/*.txt", "studio/data/*.json",
+               "studio/emoji/*.json", "studio/emoji/twemoji/*.png", "studio/emoji/noto/*.png", "studio/emoji/licenses/*.txt"]
 NEVER = re.compile(r"(^|/)(studio_data|backup_[^/]*|clips|recordings|chats|live_chat|plans[^/]*|docs|\.venv|"
                    r"__pycache__)(/|$)|\.db$|secret\.key|\.log$|PROJECT_STATUS|captions_v1_backup|^chat\.json$", re.I)
 TEXT = {".py", ".js", ".html", ".css", ".md", ".txt", ".bat", ".mjs", ".json", ".gitignore"}

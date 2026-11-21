@@ -84,7 +84,8 @@ STYLE_KEYS = ("text", "font", "size", "color", "outline", "outline_color", "box"
 
 
 def style_key(layer):
-    return hashlib.sha1(json.dumps([layer.get(k) for k in STYLE_KEYS]).encode()).hexdigest()[:16]
+    import emoji
+    return hashlib.sha1(json.dumps([layer.get(k) for k in STYLE_KEYS] + [emoji.style()]).encode()).hexdigest()[:16]
 
 
 def _rgba(hx, a=255):
@@ -105,12 +106,22 @@ def draw(layer, scale=1.0):
     ol = round(layer["outline"] * scale)
     lines = layer["text"].split("\n")
     gap = round(size * 0.02)
+    import emoji
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    boxes = [probe.textbbox((0, 0), ln or " ", font=f, stroke_width=ol, anchor="ls") for ln in lines]
     asc = -f.getbbox("HÅÉ", anchor="ls")[1]                # tallest capitals above the baseline
     desc = f.getbbox("gjpqy", anchor="ls")[3]               # deepest letters below it
-    line_h = asc + desc + 2 * ol
-    widths = [b[2] - b[0] for b in boxes]
+    cap = emoji.cap_height(f)
+    epx, _ = emoji.box(cap)                                 # emoji: 1.15 x the capital letters, centred on them
+    boxes = []
+    for ln in lines:
+        if emoji.has(ln):                                   # letters + emoji pictures side by side
+            w = emoji.measure(ln, f)
+            boxes.append((-ol, 0, w + ol, 0))
+        else:
+            boxes.append(probe.textbbox((0, 0), ln or " ", font=f, stroke_width=ol, anchor="ls"))
+    line_h = max(asc + desc, asc + (epx - cap) / 2 if any(emoji.has(ln) for ln in lines) else 0) + 2 * ol
+    line_h = round(line_h)
+    widths = [round(b[2] - b[0]) for b in boxes]
     pad = round(size * 0.28) if layer["box"] else round(size * 0.06) + ol
     W = max(widths) + 2 * pad
     H = line_h * len(lines) + gap * (len(lines) - 1) + 2 * pad
@@ -122,8 +133,15 @@ def draw(layer, scale=1.0):
     y = pad
     for ln, bb, w in zip(lines, boxes, widths):
         x = (W - w) / 2 - bb[0]
-        dr.text((x, y + ol + asc), ln, font=f, anchor="ls", fill=_rgba(layer["color"]),
-                stroke_width=ol, stroke_fill=_rgba(layer["outline_color"]))
+        base = y + ol + asc
+        for r in (emoji.runs(ln, f, x) if emoji.has(ln) else [{"t": ln, "x": x}]):
+            if "e" in r:
+                em = emoji.image(r["e"], r["px"])
+                if em is not None:
+                    im.alpha_composite(em, (round(r["x"]), round(base - cap + (cap - r["px"]) / 2)))
+                continue
+            dr.text((r["x"], base), r["t"], font=f, anchor="ls", fill=_rgba(layer["color"]),
+                    stroke_width=ol, stroke_fill=_rgba(layer["outline_color"]))
         y += line_h + gap
     return im, im.width / scale, im.height / scale
 

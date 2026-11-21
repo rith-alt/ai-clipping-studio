@@ -802,6 +802,7 @@ function edNoHookPoll() {
     edNoHookPoll();
   }, 2500);
 }
+document.addEventListener("emojistyle", () => { if (ed.rootId) { ed.txSig = ""; edTextsFetch(); edPreviewFetch(true); } });
 function edPreviewFetch(now) {                      // ask the PC for this state's hook + caption pictures (no render)
   clearTimeout(timers.edpv);
   timers.edpv = setTimeout(async () => {
@@ -987,10 +988,10 @@ function edInspector(c, d) {
     <p class="muted small">Every change shows in the preview at once. Nothing is made until you press <b>Save</b> (Ctrl+S): one render with all changes, on the same card.</p>
     <h3 class="insp-h">Look</h3>
     <label>Layout <select id="edLay"><option value="">Channel default</option>${opts(d.layouts)}</select></label>
-    <label>Hook (first ${Math.round(d.hook_seconds || 3)} s) <input id="edHook" maxlength="40" placeholder="Short hook text" autocomplete="off"></label>
+    <label>Hook (first ${Math.round(d.hook_seconds || 3)} s) <input id="edHook" maxlength="80" placeholder="Short hook text" autocomplete="off"></label>
     <label class="check small"><input type="checkbox" id="edHookOff"> No hook</label>
     <div class="row tight posrow"><span class="small muted">Place: <b id="edHookPosTxt">default place</b></span><button id="edHookPosReset" class="linkbtn small" type="button">Reset to default position</button></div>
-    <p id="edHookErr" class="err small hidden">Up to 40 English letters, numbers, spaces and ! ? . , ' - only.</p>
+    <p id="edHookErr" class="err small hidden">Up to 40 characters: English letters, numbers, spaces, emoji (each counts as 2, max 8) and ! ? . , ' - only.</p>
     <div class="hookideas"><div class="row between nomargin"><span class="small muted">Ideas from this moment</span><button id="edIdeasMore" class="linkbtn small" type="button">Refresh</button></div>
       <ul id="edIdeas" class="ideas"><li class="muted small">Reading the moment…</li></ul></div>
     <label>Caption style <select id="edCap"><option value="">Channel default</option>${opts(d.cap_styles)}</select></label>
@@ -1036,7 +1037,7 @@ function edInspector(c, d) {
     const val = $("#edHook").value;
     if (!hookBefore) hookBefore = edSnap();
     ed.st.hook = val.trim(); ed.st.hook_off = !val.trim();
-    $("#edHookErr").classList.toggle("hidden", !val.trim() || /^[A-Za-z0-9 !?.,'’\-]{1,40}$/.test(val.trim()));
+    $("#edHookErr").classList.toggle("hidden", !val.trim() || !window.EmojiPicker || window.EmojiPicker.hookOk(val));
     const v = edV(); if (v.paused && v.currentTime > Math.max(0, ed.inT) + (ed.data.hook_seconds || 3)) v.currentTime = Math.max(0, ed.inT) + 0.3;
     edRefresh(true); clearTimeout(timers.edhook);
     timers.edhook = setTimeout(() => { if (hookBefore && !edSame(hookBefore, edSnap())) { ed.undo.push(hookBefore); ed.redo = []; edRecord("Changed the hook"); edRefresh(); } hookBefore = edSnap(); }, 800);
@@ -1054,6 +1055,7 @@ function edInspector(c, d) {
     } catch (err) { toast(err.message, true); }
   };
   edTextWire(); edTextPanel(); edIdeas(); edPosPanel();
+  if (window.EmojiPicker) { EmojiPicker.attach($("#edHook")); EmojiPicker.attach($("#edTxtText")); }
   $("#edIdeasMore").onclick = () => edIdeas();
 }
 async function edIdeas() {                          // 3 unique hooks from the moment's real details, each with why
@@ -1683,7 +1685,8 @@ function openPostEdit(p) {
     <p class="muted small">The first comment is saved with the post; it is placed where the platform allows it.</p>
     <div class="row end"><button class="btn ghost pe-cancel" type="button">Cancel this post</button><button class="btn pe-now" type="button">Post now</button><button class="btn primary pe-save" type="button">Save</button></div></div>`;
   document.body.appendChild(m);
-  const close = () => m.remove();
+  if (window.EmojiPicker) EmojiPicker.attach(m.querySelector(".pe-cap"));
+  const close = () => { if (window.EmojiPicker) EmojiPicker.close(false); m.remove(); };
   m.querySelector(".pe-x").onclick = close;
   m.querySelector(".pe-save").onclick = async () => { try { await api(`/api/social/posts/${p.id}`, { method: "PUT", body: { title: m.querySelector(".pe-title")?.value || "", caption: m.querySelector(".pe-cap").value, hashtags: p.hashtags || "", tagset: m.querySelector(".pe-ts").value, first_comment: m.querySelector(".pe-fc").value } }); markSaved(); close(); loadSocial(); } catch (e) { toast(e.message, true); } };
   m.querySelector(".pe-now").onclick = async () => { await api(`/api/social/posts/${p.id}/now`, { method: "POST", body: {} }).catch((e) => toast(e.message, true)); close(); setTimeout(loadSocial, 800); };
@@ -2259,6 +2262,7 @@ function wireCard(card) {
     catch (err) { toast(err.message, true); }
   });
   card.querySelector(".metaform")?.addEventListener("submit", saveMeta);
+  if (window.EmojiPicker) card.querySelectorAll('.metaform textarea[name="description"]').forEach((t) => EmojiPicker.attach(t));
   $$(".postit, .skipit", card).forEach((b) => (b.onclick = () => {
     const id = Number(card.dataset.id), act = b.classList.contains("postit") ? "post" : "skip";
     decide(id, act, () => { card.classList.add("decided"); card.querySelector(".mainacts").innerHTML = `<span class="tag state-${act === "post" ? "line" : "skipped"}">${act === "post" ? "In posting line" : "Skipped"}</span>`; },
@@ -2491,7 +2495,7 @@ async function showReview() {
       <label>Title <input id="rvTitle" maxlength="100" value="${esc(c.title || d.texts.title)}"></label>
       <div class="row tight"><button id="rvSaveT" class="btn small" type="button">Save title</button>
       <label class="inline small">Channel <select id="rvCh"><option value="unsorted">Unsorted</option>${libChannels.map((x) => `<option value="${x.id}" ${c.channel === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>
-      <label>Hook <input id="rvHook" maxlength="40" value="${esc(c.hook_now || "")}" placeholder="3-6 words"></label>
+      <label>Hook <input id="rvHook" maxlength="80" value="${esc(c.hook_now || "")}" placeholder="3-6 words"></label>
       <div class="row tight"><button id="rvHookGo" class="btn small" type="button" title="Makes a new hook version (old one kept)">Make hook version</button></div>
       ${otherVersions(c)}
       <p class="small">${esc((c.smart_length || {}).reason || "")}</p>
@@ -2509,6 +2513,7 @@ async function showReview() {
   const refresh = async () => { const cc = await api("/api/clips"); libClips = cc.clips; showReview(); };
   $("#rvSaveT").onclick = async () => { try { await api(`/api/clips/${id}/meta`, { method: "PUT", body: { title: $("#rvTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); toast("Title saved."); refresh(); } catch (e) { toast(e.message, true); } };
   $("#rvCh").onchange = async () => { try { await api(`/api/clips/${id}/channel`, { method: "POST", body: { channel: $("#rvCh").value } }); toast("Channel saved (set by me)."); refresh(); } catch (e) { toast(e.message, true); } };
+  if (window.EmojiPicker) EmojiPicker.attach($("#rvHook"));
   $("#rvHookGo").onclick = async () => { try { await api(`/api/clips/${id}/hook`, { method: "POST", body: { text: $("#rvHook").value, edited: true } }); toast("Hook version added to the queue."); pollJobs(); } catch (e) { toast(e.message, true); } };
 }
 function rvMove(k) { if (!rv.ids.length) return; rv.i = (rv.i + k + rv.ids.length) % rv.ids.length; showReview(); }
@@ -3133,6 +3138,7 @@ async function loadSystem() {                        // Signal Noir instruments:
 
 // ---------- settings ----------
 async function loadSettings() {
+  if (window.EmojiPicker) EmojiPicker.syncStyleSelect();
   const d = await api("/api/settings").catch((e) => toast(e.message, true));
   if (!d) return;
   const f = $("#setForm");

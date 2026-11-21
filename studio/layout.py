@@ -414,7 +414,8 @@ def hook_filter(hook, used, cfg, style=None, top_h=None):
         import viral
         return viral.headline_filter(hook_text(hook), "facecam_edge" if used == "viral" else "top",
                                      viral.clean_pos(style.get("hook_pos")))
-    safe = hook_text(hook)
+    import emoji
+    safe = emoji.strip(hook_text(hook))      # the old Classic look draws letters only (no colour emoji there)
     top_h = top_h or top_px(cfg)
     # 72 like the VOD clips for short hooks, smaller for long ones so they fit 1080 px (Arial Bold ~0.62 x size)
     size = max(36, min(72, int(1000 / (0.62 * max(1, len(safe))))))

@@ -87,10 +87,16 @@ def key_index(words):
     return best if best is not None else len(words) - 1
 
 
+def _wlen(font, w):
+    """Width of one hook word (emoji count as pictures sized from the capital letters, emoji.py)."""
+    import emoji
+    return emoji.measure(w, font)
+
+
 def _lines(words, font, max_w):
     """Best split into 1 or 2 lines (balanced). None if a line is wider than max_w."""
     sp = font.getlength(" ")
-    widths = [font.getlength(w) for w in words]
+    widths = [_wlen(font, w) for w in words]
     total = sum(widths) + sp * (len(words) - 1)
     if total <= max_w:
         return [words]
@@ -165,7 +171,7 @@ def headline_layout(text, anchor="facecam_edge", pos=None):
     cx = 540.0
     if pos:                                         # your place: centre at x, y, kept inside the safe area
         sp0 = font.getlength(" ")
-        block_w = max(sum(font.getlength(w) for w in ln) + sp0 * (len(ln) - 1) for ln in lines)
+        block_w = max(sum(_wlen(font, w) for w in ln) + sp0 * (len(ln) - 1) for ln in lines)
         # x, y = centre of the drawn box (outline + room under the letters), the same box the editor shows
         edge = max(6, round(size / 11)) + (2 if store.get_setting("fx_hook_anim", True) else 0) + 4
         low = round(size * 0.12)
@@ -190,16 +196,23 @@ def headline_layout(text, anchor="facecam_edge", pos=None):
     anim = bool(store.get_setting("fx_hook_anim", True))
     if anim:
         bw += 2                                  # bolder edge
+    import emoji
+    epx, etop = emoji.box(cap)
     out, idx = [], 0
     for li, ln in enumerate(lines):
-        lw = sum(font.getlength(w) for w in ln) + sp * (len(ln) - 1)
+        lw = sum(_wlen(font, w) for w in ln) + sp * (len(ln) - 1)
         x = cx - lw / 2
         # drawtext puts the text's top at y using the font ascent: shift so all capitals share one baseline
         y_cap_top = top + li * line_h
         y = y_cap_top - (asc - cap)
         for w in ln:
-            out.append({"t": w, "x": x, "y": y, "w": font.getlength(w), "key": idx == k})
-            x += font.getlength(w) + sp
+            ww = _wlen(font, w)
+            item = {"t": w, "x": x, "y": y, "w": ww, "key": idx == k}
+            if emoji.has(w):                     # letters drawn by drawtext, emoji as pictures (same places)
+                item["parts"] = [({**r, "y": y} if "t" in r else {**r, "y": round(y_cap_top + etop, 1)})
+                                 for r in emoji.runs(w, font, x)]
+            out.append(item)
+            x += ww + sp
             idx += 1
     return {"words": out, "size": size, "bw": bw, "anim": anim, "font": str(ff), "top": top, "block_h": block_h,
             "cap": cap, "asc": asc, "pos": pos,
@@ -212,16 +225,28 @@ def headline_filter(text, anchor="facecam_edge", pos=None):
     g = headline_layout(text, anchor, pos)
     if not g:
         return "null", ""
+    import emoji
     fontfile = channels.hook_fontfile(FONTS[font_name()][0])
     hook_key = YELLOW.replace("#", "0x")
-    parts = []
+    parts, spots = [], []
     for w in g["words"]:
         colour = hook_key if w["key"] else "0xFFFFFF"
         ya = f"'{w['y']:.0f}+18*max(0,1-t/0.22)'" if g["anim"] else f"{w['y']:.0f}"
         al = ":alpha='min(1,t/0.18)'" if g["anim"] else ""
-        parts.append(f"drawtext=fontfile='{fontfile}':text='{w['t']}':fontsize={g['size']}:fontcolor={colour}:"
-                     f"borderw={g['bw']}:bordercolor=black:x={w['x']:.0f}:y={ya}:y_align=font{al}:enable='lt(t,3)'")
-    return ",".join(parts), g["why"]
+        for r in w.get("parts") or [{"t": w["t"], "x": w["x"]}]:
+            if "e" in r:
+                spots.append({"e": r["e"], "x": r["x"], "y": r["y"], "px": r["px"]})
+            elif r["t"].strip():
+                parts.append(f"drawtext=fontfile='{fontfile}':text='{r['t']}':fontsize={g['size']}:fontcolor={colour}:"
+                             f"borderw={g['bw']}:bordercolor=black:x={r['x']:.0f}:y={ya}:y_align=font{al}:enable='lt(t,3)'")
+    hf = ",".join(parts) or "null"
+    sh = emoji.sheet(spots, prefix="hook") if spots else None
+    if sh:                                       # colour emoji: one picture, same slide/fade as the letters
+        f, x, y = sh
+        ch = emoji.overlay_chain("hk_txt", [(f, x, y, "lt(t,3)")], "hk", anim=g["anim"])
+        if ch:
+            hf = f"{hf}[hk_txt];{ch}"
+    return hf, g["why"] + (f"; {len(spots)} emoji as pictures ({emoji.style()})" if sh else "")
 
 
 # ===================== hooks =====================

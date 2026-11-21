@@ -879,6 +879,32 @@ def preview_texts(cid):
     return ok(texts=textlayers.preview(body().get("texts")))
 
 
+@app.get("/api/emoji")
+def emoji_list():
+    """The emoji picker's list (groups, names) for the chosen emoji style."""
+    import emoji
+    return ok(**emoji.picker_list())
+
+
+@app.put("/api/emoji/style")
+def emoji_style_put():
+    """Twemoji or Noto Color Emoji: used by the editor preview AND the final video (hook, captions, your text)."""
+    import emoji
+    return ok(style=emoji.set_style(str(body().get("style") or "")))
+
+
+@app.get("/emoji/<st>/<key>.png")
+def emoji_png(st, key):
+    """One bundled emoji picture (picker). Falls back to the other style when this one has no picture."""
+    import emoji
+    if st not in emoji.STYLES:
+        abort(404)
+    f = emoji.file(key, st)
+    if not f:
+        abort(404)
+    return send_file(f, mimetype="image/png", max_age=86400)
+
+
 @app.get("/edtext/<key>.png")
 def text_png(key):
     import textlayers
@@ -1400,7 +1426,7 @@ def clip_hook_version(cid):
     """New copy of this moment with another hook (one of the 3 options, or your own text). Old copies are kept."""
     c, p = clip_or_404(cid)
     d = body()
-    text = store.parse_hook(str(d.get("text", "")))
+    text = store.parse_hook(str(d.get("text", "")), emoji_ok=True)
     if not text:
         return bad("Write a hook or pick an option.")
     root = store.family_root(c) or c

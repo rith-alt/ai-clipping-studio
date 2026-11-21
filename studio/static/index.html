@@ -15,6 +15,7 @@
 <script src="/static/zoom.js"></script>
 <script src="/static/vendor/qrcode.js" defer></script>
 <script src="/static/app.js" defer></script>
+<script src="/static/emoji.js" defer></script>
 <script src="/static/signal.js" defer></script>
 </head>
 <body>
@@ -719,6 +720,8 @@
           <label>Outline colour <input name="caption_outline" type="color"></label>
           <label>Skip if free RAM below (MB) <input name="caption_min_free_mb" type="number" min="300" max="4000"></label>
         </div>
+        <div class="row"><label>Emoji style <select id="emojiStyle" title="How emoji look in the editor preview AND the final video (hook, captions, your text)"></select></label>
+          <span class="muted small">Twemoji (default) or Noto Color Emoji. Emoji are drawn as pictures, so the preview and the video match.</span></div>
         <p class="muted small">Captions sit in the lower-middle (y 1300-1600 of 1920), below the facecam and the hook. Caption language is set per streamer on the Streamers page. Only the English model is downloaded.</p>
         <div class="row end"><span id="capMsg" class="msg"></span><button class="btn primary">Save</button></div>
       </form>

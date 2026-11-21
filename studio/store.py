@@ -281,11 +281,28 @@ def parse_clip_settings(src, need_hook=False):
     return out
 
 
-def parse_hook(text):
+def parse_hook(text, emoji_ok=False):
+    """A hook you can draw. emoji_ok (hooks you type in the editor / Review): colour emoji are allowed too
+    (drawn as pictures, emoji.py); each emoji counts as 2 of the 40 characters, at most 8 emoji."""
     t = (text or "").strip()
     if not t:
         return ""
     t = t.replace("'", "’")
+    if emoji_ok:
+        import emoji
+        parts = emoji.split(t)
+        n = sum(1 for k, _ in parts if k == "e")
+        if n:
+            letters = re.sub(r"\s+", " ", "".join(s if k == "t" else " " for k, s in parts)).strip()
+            t = re.sub(r"[ \t]+", " ", t)
+            if n > 8:
+                raise Bad("Hook text: at most 8 emoji.")
+            if len(letters) + 2 * n > 40 or "\n" in t:
+                raise Bad("Hook text is too long: up to 40 characters (an emoji counts as 2).")
+            if letters and (not re.match(r"^[A-Za-z0-9 !?.,’\-]{1,40}$", letters) or letters.startswith("-")):
+                raise Bad("Hook text: English letters, numbers, spaces, emoji and ! ? . , ' - only "
+                          "(other symbols break ffmpeg).")
+            return t
     if not re.match(r"^[A-Za-z0-9 !?.,’\-]{1,40}$", t) or t.startswith("-"):
         raise Bad("Hook text: up to 40 English letters, numbers, spaces and ! ? . , ' - only "
                   "(other symbols break ffmpeg).")

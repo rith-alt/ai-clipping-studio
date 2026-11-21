@@ -14,6 +14,7 @@ Looks ("effects"):
   clean    no outline, soft shadow, sentence case, the other words slightly dimmed
 Every caption block is ONE line: words are measured with the real font (Pillow) so a line never wraps.
 """
+import json
 import os
 import re
 import struct
@@ -292,21 +293,21 @@ def make_ass(words, cfg, effect="pop", events=None):
                 t = esc(x["w"].upper() if upper else x["w"])
                 is_key = kw_on and viralfx.key_word(x["w"], kx)
                 emo = viralfx.emoji_for(x["w"]) if emo_on and is_key else None
-                if emo:
-                    t += f"{{\\fnSegoe UI Emoji}} {emo}"
-                word = esc(x["w"].upper() if upper else x["w"])
+                word = t                       # the emoji itself is a picture (an invisible box keeps its place)
                 if j == i:
                     big = "\\fscx122\\fscy122" if is_key and not squeeze else ""
-                    parts.append(f"{(squeeze or active)[:-1] + big + '}' if big else (squeeze or active)}{t}{{\\r}}")
-                    ep.append({"t": word, "emoji": emo, "kind": "active", "scale": (pct / 100 if squeeze else 1.22 if big else 1.0)})
+                    sc = pct / 100 if squeeze else 1.22 if big else 1.0
+                    parts.append(f"{(squeeze or active)[:-1] + big + '}' if big else (squeeze or active)}{t}"
+                                 f"{_spacer(family, size, sc, emo)}{{\\r}}")
+                    ep.append({"t": word, "emoji": emo, "kind": "active", "scale": sc})
                 elif is_key:
-                    parts.append(f"{key_in}{t}{{\\r}}")
+                    parts.append(f"{key_in}{t}{_spacer(family, size, 1.14, emo)}{{\\r}}")
                     ep.append({"t": word, "emoji": emo, "kind": "key", "scale": 1.14})
                 elif effect == "reveal" and j > i:
-                    parts.append(f"{{\\alpha&HFF&}}{t}{{\\r}}")
+                    parts.append(f"{{\\alpha&HFF&}}{t}{_spacer(family, size, 1.0, emo)}{{\\r}}")
                     ep.append({"t": word, "emoji": emo, "kind": "hidden", "scale": 1.0})
                 else:
-                    parts.append(t)
+                    parts.append(t + (_spacer(family, size, 1.0, emo) + "{\\r}" if emo else ""))
                     ep.append({"t": word, "emoji": emo, "kind": "plain", "scale": 1.0})
             lines.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos({cap_x},{y})}}" + " ".join(parts))
             if events is not None:
@@ -329,3 +330,111 @@ def fontsdir_arg(clip_folder=None):
     if "'" in path:
         return None
     return "'" + path.replace(":", "\\:", 1) + "'"
+
+
+# ---------------------------------------------------------------- colour emoji in the caption lines (2026-11-21)
+# libass cannot draw colour emoji. The line keeps an invisible box (an ASS drawing exactly as wide as the emoji) where
+# the emoji goes; the emoji picture is put there with ffmpeg overlay (captions.py) and in the editor preview
+# (editpreview.caption_png). Both get the places from line_layout below.
+# Measured against real rendered frames (2026-11-20, Anton viral captions, 3 moments): libass draws the letters 2%
+# smaller, 13 px lower (at size 202) and 4 px further right than a plain FreeType drawing of the same line.
+LIBASS_SIZE, LIBASS_DY, LIBASS_DX = 0.98, 0.064, 4
+_pil = {}
+
+
+def pil_font(family, px):
+    from PIL import ImageFont
+    px = max(4, int(round(px)))
+    k = (family, px)
+    if k not in _pil:
+        path = FONT_FILES.get(family)
+        try:
+            _pil[k] = ImageFont.truetype(str(path), px) if path and path.exists() else ImageFont.load_default()
+        except OSError:
+            _pil[k] = ImageFont.load_default()
+        while len(_pil) > 64:
+            _pil.pop(next(iter(_pil)))
+    return _pil[k]
+
+
+def _em(family):
+    m = _font_metric(family)
+    return (m[1], m[2]) if m else (0.8, 0.0)
+
+
+def emoji_px(family, size, scale=1.0, S=1.0):
+    """Emoji size next to a caption word (frame px x S): from the capital letters libass draws."""
+    import emoji
+    em, _ = _em(family)
+    f = pil_font(family, size * em * scale * S * LIBASS_SIZE)
+    return emoji.box(emoji.cap_height(f))[0]
+
+
+def _spacer(family, size, scale, emo):
+    """Invisible ASS drawing as wide as the emoji (after a space); '' without an emoji."""
+    if not emo:
+        return ""
+    w = emoji_px(family, size, scale)
+    return " {\\alpha&HFF&\\bord0\\shad0\\blur0\\fscx100\\fscy100\\p1}" + f"m 0 0 l {w} 0 {w} 1 0 1" + "{\\p0}"
+
+
+def line_layout(d, ev, S=1.0):
+    """Where libass puts each word of one caption line (x S), inside a band round(size*2.8) tall centred on the
+    line: (items [(part, font, x, width)], x0, baseline, spots [{"e", "x", "y" (top-left), "px"}]).
+    Used by the editor preview AND the burn (emoji places), so both put the emoji in the same place."""
+    import emoji
+    size, family = d["size"], d["family"]
+    em, bold = _em(family)
+
+    def font(scale):
+        return pil_font(family, size * em * scale * S * LIBASS_SIZE)
+    items, emos, x = [], [], 0.0
+    space = font(1.0).getlength(" ")
+    for part in ev["parts"]:
+        f = font(part["scale"])
+        wd = f.getlength(part["t"]) + len(part["t"]) * bold * size * part["scale"] * S * LIBASS_SIZE
+        items.append((part, f, x, wd))
+        x += wd + space
+        if part.get("emoji"):
+            px = emoji_px(family, size, part["scale"], S)
+            emos.append((part, f, x, px))
+            x += px + space
+    x0 = ev.get("x", 540) * S - (x - space) / 2 + LIBASS_DX * S     # the line is centred where the captions are
+    H = round(size * 2.8) * S
+    asc = max(f.getmetrics()[0] for _, f, _, _ in items)
+    tall = max(sum(f.getmetrics()) for _, f, _, _ in items)
+    base = H / 2 - tall / 2 + asc + LIBASS_DY * size * S            # alignment 5: the line box is centred on y
+    spots = []
+    for part, f, ex, px in emos:
+        if part["kind"] == "hidden":
+            continue
+        cap = emoji.cap_height(f)
+        spots.append({"e": part["emoji"], "x": x0 + ex, "y": base - cap + (cap - px) / 2, "px": px})
+    return items, x0, base, spots
+
+
+def emoji_uses(events, d):
+    """For the burn: [(picture file, x, y, enable expression)] with the emoji of every caption line, frame px.
+    Lines that show the same emoji at the same places share one picture."""
+    import emoji
+    if not d:
+        return []
+    groups = {}
+    for ev in events:
+        if not any(p.get("emoji") for p in ev["parts"]):
+            continue
+        spots = line_layout(d, ev, 1.0)[3]
+        if not spots:
+            continue
+        top = ev["y"] - round(d["size"] * 2.8) / 2                  # the band's top in the frame
+        spots = [{**s, "x": round(s["x"]), "y": round(s["y"] + top)} for s in spots]
+        k = json.dumps(spots, ensure_ascii=False)
+        groups.setdefault(k, (spots, []))[1].append((ev["a"], ev["b"]))
+    out = []
+    for spots, times in groups.values():
+        sh = emoji.sheet(spots, prefix="cap")
+        if sh:
+            f, x, y = sh
+            en = "+".join(f"between(t,{a:.3f},{b - 0.001:.3f})" for a, b in times)
+            out.append((f, x, y, en))
+    return out

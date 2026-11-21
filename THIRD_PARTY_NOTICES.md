@@ -121,3 +121,18 @@ dependencies (Werkzeug, Jinja2, MarkupSafe, itsdangerous, click, blinker: BSD-3-
 clr-loader: MIT; cffi: MIT; pycparser: BSD-3-Clause; proxy_tools: MIT; typing_extensions: PSF-2.0).
 
 Older installs that set up the tools by hand use the same programs from %USERPROFILE%\ClipStudio\ and the Windows PATH.
+
+## Emoji pictures (bundled in `studio/emoji/`, added 2026-11-21)
+Emoji in the hook, the captions and your own text are drawn as pictures (ffmpeg/libass cannot draw colour emoji).
+Full licence texts are in `studio/emoji/licenses/`. Apple's emoji images are NOT used.
+- **Twemoji** (default style): graphics Copyright 2014-2021 Twitter, Inc. and other contributors; 2022-present
+  Jason Sofonia & Justine De Caires and contributors (https://github.com/jdecked/twemoji, tag v17.0.3).
+  Graphics licensed under **CC-BY 4.0** (https://creativecommons.org/licenses/by/4.0/); code under MIT.
+  Changes: the official SVG files were drawn as 160 x 160 PNG pictures (`studio/emoji/twemoji/<code points>.png`,
+  file names without U+FE0F). Nothing else was changed. The emoji picker shows this credit too.
+- **Noto Color Emoji**: Copyright 2013 Google LLC (https://github.com/googlefonts/noto-emoji, `2D/png/128`), licensed
+  under the **SIL Open Font License 1.1** (the repository's LICENSE). Changes: 136 x 128 pictures centred on a
+  128 x 128 square, file names without U+FE0F. Flags come from the same repository's `third_party/region-flags`
+  (public domain or exempt from copyright, see `region-flags-LICENSE.txt`), shrunk to fit 128 x 128.
+- **Unicode emoji list**: `emoji-test.txt` version 18.0, © 2026 Unicode, Inc., Unicode License v3
+  (https://www.unicode.org/license.txt). Used only to make `studio/emoji/emoji.json` (names, groups, sequences).
