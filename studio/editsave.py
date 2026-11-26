@@ -86,6 +86,30 @@ def saved_state(root):
             "texts": textlayers.clean(ib.get("text_layers") or []), "hook_pos": hook_pos, "cap_pos": cap_pos}
 
 
+def caption_note(best, clean):
+    """Bug 3 (2026-11-26): the editor previews captions as the NEXT render makes them (today's key words), but the
+    copy on the card may have been captioned earlier with other key-word settings. Measured on clip 338: the copy
+    burned on 2026-11-19 has every word at the same size (yellow 101-103 px) while today's render and the preview
+    both make key words bigger (116-125 px, within 1-2 px of each other). Say so instead of looking like a bug."""
+    if best.get("variant") != "captions" or best["id"] == clean["id"]:
+        return ""
+    import viralfx
+    st = (_info(best).get("captions") or {}).get("settings")
+    if not isinstance(st, dict):
+        return ""
+    now = viralfx.settings(_info(clean).get("fx"))
+    if "fx_keywords" not in st:                      # captioned before 2026-11-20: key words were never drawn bigger
+        return ("This video was captioned before key words were drawn bigger. The preview shows the captions "
+                "as Save will make them.") if now["fx_keywords"] else ""
+    if bool(st.get("fx_keywords")) != bool(now["fx_keywords"]):
+        return ("Key words were " + ("off" if not st.get("fx_keywords") else "on") + " when this video was captioned. "
+                "The preview shows the captions as Save will make them.")
+    if now["fx_keywords"] and sorted(st.get("fx_key_extra") or []) != sorted(viralfx.learned_key_words()):
+        return ("The key word list changed since this video was captioned, so some words may be a different size "
+                "after Save (the preview shows the new list).")
+    return ""
+
+
 def open_job(root_id):
     js = [j for j in store.open_jobs("edit_save") if j["params"].get("clip_id") == root_id]
     run = next((j for j in js if j["status"] == "running"), None)
@@ -117,7 +141,7 @@ def payload(c):
             # text burned into the copy the preview plays (only when captions could not be made): no live text then
             "texts_in_clean": best is clean and bool(_info(clean).get("text_layers")),
             "safe": list(_viral().SAFE), "channel": root.get("channel"), "hook_movable": _movable(clean),
-            "nohook": nohook_status(clean)}
+            "nohook": nohook_status(clean), "caption_note": caption_note(best, clean)}
 
 
 def _viral():

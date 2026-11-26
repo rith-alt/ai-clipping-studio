@@ -22,6 +22,7 @@
 !/studio/fonts/
 !/studio/data/
 !/studio/emoji/
+!/studio/tests/
 /studio/captions_v1_backup.py
 __pycache__/
 *.pyc

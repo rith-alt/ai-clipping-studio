@@ -63,7 +63,8 @@ def clean(layers):
     for i, d in enumerate(layers[:MAX_LAYERS]):
         if not isinstance(d, dict):
             continue
-        text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(d.get("text") or "")).replace("\r", "")
+        import textsafe                                          # bug 2: invisible characters never burned in
+        text = textsafe.clean(str(d.get("text") or ""), multiline=True)
         text = "\n".join(line.rstrip() for line in text.split("\n")[:6]).strip()[:200]
         if not text:
             continue

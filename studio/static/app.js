@@ -867,6 +867,7 @@ function edOverlay() {
   const notes = [];
   if (p && p.burned) notes.push("This clip only has a copy with captions burned in, so the caption preview is off");
   if (p && p.approx) notes.push("Captions in this look are shown close to, not exactly like, the final video");
+  if (ed.data.caption_note && !(p && p.burned)) notes.push(ed.data.caption_note);
   if (hookOn && p && p.old_hook_box) {
     if (nhs.state === "making" || nhs.state === "none") notes.push("Making a clean preview of the first seconds (without the old hook)…");
     else if (nhs.state === "failed" || nhs.state === "unsupported") notes.push("Preview only: the old hook still shows under the new one here. The saved video has only your new hook.");

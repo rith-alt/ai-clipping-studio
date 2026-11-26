@@ -207,7 +207,7 @@ def build_viral(face, hook, style, prof):
         info.update(top_px=viral.TOP_H, bottom_px=viral.BOT_H, facecam_box={k: round(v, 4) for k, v in box.items()})
     if safe:
         hp = viral.clean_pos((style or {}).get("hook_pos"))
-        hf, why = viral.headline_filter(safe, "facecam_edge" if used == "viral" else "top", hp)
+        hf, why = viral.headline_filter(safe, "facecam_below" if used == "viral" else "top", hp)
         parts.append(f"[base]{hf}[vout]")
         info["hook_on_screen"] = {"text": safe, "seconds": 3, "placement": why,
                                   "neutral": viral.is_neutral(safe), **({"pos": hp} if hp else {})}
@@ -412,7 +412,7 @@ def hook_filter(hook, used, cfg, style=None, top_h=None):
     style = style or {}
     if style.get("look") == "viral":
         import viral
-        return viral.headline_filter(hook_text(hook), "facecam_edge" if used == "viral" else "top",
+        return viral.headline_filter(hook_text(hook), "facecam_below" if used == "viral" else "top",
                                      viral.clean_pos(style.get("hook_pos")))
     import emoji
     safe = emoji.strip(hook_text(hook))      # the old Classic look draws letters only (no colour emoji there)
@@ -509,10 +509,12 @@ def auto_on():
     return bool(store.get_setting("layout_auto", True))
 
 
-def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, pick=None, extra=None):
+def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, pick=None, extra=None, face_box=None):
     """Current settings + this streamer's saved facecam box (+ a channel's look: hook font/colour, layout).
     With source: before a Split clip is made, 3 frames of that exact moment are checked for a face inside the box;
-    an empty box (camera hidden/off/moved) gives the Blurred layout for this clip, with the reason."""
+    an empty box (camera hidden/off/moved) gives the Blurred layout for this clip, with the reason.
+    face_box: use THIS facecam box (the one saved in an existing clip's info) instead of the streamer's current
+    one, and skip the face check: the editor's no-hook preview must look exactly like the clip it plays (bug 4)."""
     if style is None:
         import channels
         style = channels.style(None)          # Unsorted: the "Unsorted look" setting (Viral by default)
@@ -527,7 +529,7 @@ def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, pick=
         print(f"[layout] paired comment prompt skipped: {e}")
     viral_look = bool(style and style.get("look") == "viral")
     cfg = layout_settings_now()
-    face = store.facecam(name)
+    face = dict(face_box) if face_box else store.facecam(name)
     check = None
     try:
         import layoutprof
@@ -571,7 +573,7 @@ def for_streamer(name, hook, style=None, source=None, start=0.0, dur=30.0, pick=
             style = {**style, "_neutral_hook": new}
         else:
             still = {"motion": m, "why": "picture moves: headline kept"}
-    if source and face and not face.get("flag") and (want == "split" or viral_look or pick):
+    if source and face and not face_box and not face.get("flag") and (want == "split" or viral_look or pick):
         try:
             import facecam_auto
             ok, why = facecam_auto.box_has_face(source, face, start, dur)

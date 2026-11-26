@@ -5,7 +5,7 @@
              around the streamer's focus slider. No blurred bands. No facecam box: the gameplay fills the
              whole frame (centre crop with the focus slider).
   headline   3-6 words, ALL CAPS, Anton (or Montserrat ExtraBold), very large, white with a thick black outline,
-             one key word in yellow, over the lower edge of the facecam, first 3 s. Grounded hooks only;
+             one key word in yellow, just under the facecam panel (never over the face), first 3 s. Grounded hooks only;
              nothing fits (or the picture is a still menu/lobby) -> a neutral hook (streamer + game).
   captions   2-3 words at a time, letters about 100 px tall, lower part of the gameplay, same font,
              current word yellow with a small pop-in (captions_v2 effect "viral").
@@ -27,6 +27,7 @@ FONT_DIR = Path(__file__).resolve().parent / "fonts"
 FONTS = {"Anton": ("Anton (OFL)", FONT_DIR / "Anton-Regular.ttf"),
          "Montserrat ExtraBold": ("Montserrat ExtraBold (OFL)", FONT_DIR / "Montserrat-ExtraBold.ttf")}
 TOP_H, BOT_H = 640, 1280
+HOOK_GAP = 30                        # hook top this far under the facecam panel (same gap as Split 40/60)
 CAP_LETTER_PX = 100                  # caption capital letters about 100 px tall
 CAPTION_Y = 1400                     # centre of the caption line: lower part of the gameplay, above platform buttons
 TITLE_MAX = 60
@@ -128,10 +129,11 @@ def clean_pos(p):
             "s": round(min(2.5, max(0.4, s)), 3)}
 
 
-def headline_layout(text, anchor="facecam_edge", pos=None):
+def headline_layout(text, anchor="facecam_below", pos=None):
     """Where every word of the headline goes (1080x1920 px): used by the render (headline_filter) AND by the editor's
     live preview (editsave.py), so the preview is drawn exactly like the final video. None if there is no text.
-    anchor 'facecam_edge': the block sits over the lower edge of the 640 px facecam panel.
+    anchor 'facecam_below': the block starts just under the 640 px facecam panel (never over the face);
+    'facecam_edge' = the older place (centred on the panel's lower edge), kept for clips made before.
     anchor 'top': no facecam panel; the block starts at the top safe margin (8%).
     pos: moved/resized by you in the editor ({x, y, s}, see clean_pos): the block's centre goes there and the
     letters are s times the default size; it always stays inside SAFE (made smaller if it would not fit)."""
@@ -182,8 +184,11 @@ def headline_layout(text, anchor="facecam_edge", pos=None):
             cx = 540.0
         top = round(cy - (block_h + low) / 2)
         why = f"placed by you in the editor (centre {cx:.0f}, {cy:.0f}; first 3 s)"
-    elif anchor == "facecam_edge":
-        top = TOP_H - block_h // 2                  # centred on the facecam/gameplay line: covers less of the face
+    elif anchor == "facecam_below":                 # 2026-11-26 (RKC bug 1): never over the facecam panel / face
+        top = TOP_H + HOOK_GAP
+        why = "just under the facecam panel, never over the face (first 3 s)"
+    elif anchor == "facecam_edge":                  # clips rendered before 2026-11-26 (editor must find their old hook)
+        top = TOP_H - block_h // 2
         why = "centred on the facecam's lower edge (first 3 s)"
     elif anchor.startswith("y:"):                   # layouts v2: the layout says where the free space is
         top = int(float(anchor.split(":")[1]))
@@ -219,7 +224,7 @@ def headline_layout(text, anchor="facecam_edge", pos=None):
             "why": f"{why}; {font_name()} {size} px, key word '{words[k]}' in yellow"}
 
 
-def headline_filter(text, anchor="facecam_edge", pos=None):
+def headline_filter(text, anchor="facecam_below", pos=None):
     """drawtext filters (one per word, so one word can be yellow) and the reason for the placement."""
     import channels
     g = headline_layout(text, anchor, pos)

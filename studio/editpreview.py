@@ -26,7 +26,15 @@ def _anchor(info):
     m = re.search(r"top at y (\d+)", pl)
     if m:
         return f"y:{m.group(1)}"
+    if "under the facecam" in pl.lower():
+        return "facecam_below"
     return "facecam_edge" if "facecam" in pl.lower() else "top"
+
+
+def _new_anchor(anchor):
+    """Where a NEW hook goes after Save: the render places it with today's rule (bug 1, 2026-11-26: under the
+    facecam panel, never over the face), even when the clip's old hook was burned at the older place."""
+    return "facecam_below" if anchor == "facecam_edge" else anchor
 
 
 def caption_cfg(root, clean, s):
@@ -103,7 +111,8 @@ def preview(c, state):
         old = _hook_geo(hos.get("text") or ic.get("hook_used"), look, anchor, hos.get("pos"))
         import channels
         ch_pos = (channels.style(root.get("channel"), look=look) or {}).get("hook_pos")
-        new = None if s["hook_off"] else _hook_geo(s["hook"], look, anchor, s.get("hook_pos") or ch_pos)
+        new = None if s["hook_off"] else _hook_geo(s["hook"], look, _new_anchor(anchor),
+                                                   s.get("hook_pos") or ch_pos)
         _PREV[key] = {"events": events, "draw": draw, "hook": new, "old_hook": old,
                       "cap_s": (cfg.get("caption_pos") or {}).get("s", 1),
                       "approx": cfg.get("caption_engine", "v2") != "v2" or look != "viral"}
@@ -366,8 +375,10 @@ def nohook_job(worker, jid, p):
     try:
         worker.step(jid, "Editor preview: copying the first seconds out of the recording...")
         live.copy_segments(segs, piece)
+        # the clip's OWN facecam box (bug 4, 2026-11-26): the streamer's box may have been moved since this clip
+        # was made; the current box gave a different facecam crop (measured: face part 48.9, gameplay 0.6 / 255)
         args, _ = layout.for_streamer(root["streamer"], "", style, source=piece, start=float(src.get("pre") or 0),
-                                      dur=dur, pick=pick)
+                                      dur=dur, pick=pick, face_box=lay.get("facecam_box") or None)
         args = list(args)
         for flag, val in (("-preset", "ultrafast"), ("-crf", "26")):
             if flag in args:
@@ -384,7 +395,13 @@ def nohook_job(worker, jid, p):
             raise jobs.Fail("The preview could not be checked against the clip.")
         diff = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
         if diff > 14:
-            raise jobs.Fail(f"The preview did not match the clip (difference {diff:.0f}), so it is not used.")
+            n = len(a) * lay.get("top_px", 0) // 1920 if lay.get("top_px") else 0
+            part = ""
+            if n:                                         # which part differs: facecam panel or gameplay
+                top = sum(abs(x - y) for x, y in zip(a[:n], b[:n])) / n
+                bot = sum(abs(x - y) for x, y in zip(a[n:], b[n:])) / max(1, len(a) - n)
+                part = f"; facecam part {top:.0f}, gameplay part {bot:.0f}"
+            raise jobs.Fail(f"The preview did not match the clip (difference {diff:.0f}{part}), so it is not used.")
         os.replace(tmp, out)
     except jobs.Fail as e:
         out.with_suffix(".failed.txt").write_text(str(e), "utf-8")

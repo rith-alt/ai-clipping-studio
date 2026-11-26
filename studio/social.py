@@ -668,15 +668,29 @@ def _meta_err(j, secret=""):
     if secret and len(secret) > 8:
         msg = msg.replace(secret, "[key]")
     msg = re.sub(r"(EAA|IGA)[A-Za-z0-9_-]{20,}", "[key]", msg)[:300]
+    if _blocked(msg):
+        msg = BLOCKED_MSG
     return {"code": e.get("code"), "subcode": e.get("error_subcode") or e.get("subcode"), "type": e.get("type", ""),
             "message": msg}
+
+
+META_DEV_URL = "https://developers.facebook.com/"
+BLOCKED_MSG = ("Meta needs you to confirm your developer account. Open " + META_DEV_URL + " , sign in with the "
+               "account that owns the app and finish the steps Meta shows there, then try again. "
+               "(Meta's own words: \"API access blocked\".)")
+
+
+def _blocked(msg):
+    """Meta's 'API access blocked' answer: the developer account must be confirmed first (owner override, 2026-11-26)."""
+    return bool(re.search(r"api\s+access\s+(is\s+)?blocked", str(msg or ""), re.I))
 
 
 def _err(j):
     if not isinstance(j, dict):
         return ""
     e = j.get("error")
-    return (e.get("message") if isinstance(e, dict) else e) or j.get("message") or ""
+    msg = (e.get("message") if isinstance(e, dict) else e) or j.get("message") or ""
+    return BLOCKED_MSG if _blocked(msg) else msg
 
 
 CONNECTORS = {c.platform: c() for c in (YouTubeConnector, TikTokConnector, InstagramConnector, TestConnector)}

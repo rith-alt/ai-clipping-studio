@@ -284,7 +284,8 @@ def parse_clip_settings(src, need_hook=False):
 def parse_hook(text, emoji_ok=False):
     """A hook you can draw. emoji_ok (hooks you type in the editor / Review): colour emoji are allowed too
     (drawn as pictures, emoji.py); each emoji counts as 2 of the 40 characters, at most 8 emoji."""
-    t = (text or "").strip()
+    import textsafe
+    t = textsafe.clean(text)                     # bug 2: invisible / control characters and odd spaces cleaned first
     if not t:
         return ""
     t = t.replace("'", "’")

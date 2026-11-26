@@ -1730,8 +1730,10 @@ def social_edit_post(pid):
     r = social._rows("SELECT * FROM social_posts WHERE id=?", (pid,))
     if not r or r[0]["status"] not in ("scheduled", "failed"):
         raise store.Bad("Only planned or failed posts can be changed.")
-    v = social.variant({"title": str(d.get("title") or ""), "caption": str(d.get("caption") or ""),
-                        "hashtags": str(d.get("hashtags") or ""), "first_comment": str(d.get("first_comment") or "")[:500]},
+    import textsafe                                 # bug 2: invisible characters never posted
+    v = social.variant({"title": textsafe.clean(d.get("title")), "caption": textsafe.clean(d.get("caption"), multiline=True),
+                        "hashtags": textsafe.clean(d.get("hashtags")),
+                        "first_comment": textsafe.clean(d.get("first_comment"), multiline=True)[:500]},
                        r[0]["platform"], social.tagsets().get(str(d.get("tagset") or ""), ""))
     social.update_post(pid, title=v["title"], caption=v["caption"], hashtags=v["hashtags"], first_comment=v["first_comment"],
                        texts_custom=1)                 # your own text: no longer follows the moment's title

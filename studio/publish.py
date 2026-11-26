@@ -717,7 +717,8 @@ def parse_sheet(text):
         raise store.Bad("Paste the text first.")
     if len(text) > 400_000:
         raise store.Bad("That text is too long.")
-    text = text.replace("\r\n", "\n")
+    import textsafe
+    text = textsafe.clean(text, multiline=True)        # bug 2: invisible characters never saved or posted
     blocks = re.split(r"^\s*=+\s*CLIP\s+#?(\d+)\s*=+\s*$", text, flags=re.M | re.I)
     errors, items, seen = [], [], set()
     if len(blocks) < 3:
