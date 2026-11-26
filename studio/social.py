@@ -619,7 +619,14 @@ class InstagramConnector(Connector):
         """Raise a Fail that carries Meta's FULL answer for this step (key blanked), and log it."""
         body = meta_body(st, j, at)
         log_meta_error(f"instagram {step}", body)
-        raise Fail(f"{plain} Step: {step}. Meta's answer: {body}" + (" It will be tried again." if retry else ""))
+        ans = j.get("answer", j) if isinstance(j, dict) else j
+        if isinstance(ans, dict) and (ans.get("debug_info") or {}).get("retriable") is False:
+            retry = False
+            plain += (" Meta marked this as not retriable, so the studio will not keep sending it. Other developers "
+                      "report the same Meta answer since November 2026 (some see it only for clips over ~40 s).")
+        e = Fail(f"{plain} Step: {step}. Meta's answer: {body}" + (" It will be tried again." if retry else ""))
+        e.retry = retry
+        raise e
 
     def upload(self, acc, file, meta, dry_run=False):
         """Reel upload (resumable protocol, Meta docs v27.0): 1 create container (media_type=REELS,
@@ -981,6 +988,8 @@ def post_job(worker, jid, p):
     except (Fail, store.Bad, OSError) as e:
         tries = (post["tries"] or 0) + 1
         nxt = now() + min(6 * 3600, 600 * 2 ** (tries - 1)) if tries < MAX_TRIES else None
+        if getattr(e, "retry", True) is False:            # Meta said "retriable": false: the same upload fails again
+            nxt = None
         update_post(post["id"], status="failed", error=str(e), tries=tries, next_try=nxt)
         raise jobs.Fail(f"{e}" + (" It will be tried again later." if nxt else " Press 'Try again' in the Social hub."))
     update_post(post["id"], status="posted", posted_at=now(), remote_id=res.get("remote_id"), url=res.get("url"), error="")
