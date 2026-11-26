@@ -136,3 +136,18 @@ Full licence texts are in `studio/emoji/licenses/`. Apple's emoji images are NOT
   (public domain or exempt from copyright, see `region-flags-LICENSE.txt`), shrunk to fit 128 x 128.
 - **Unicode emoji list**: `emoji-test.txt` version 18.0, © 2026 Unicode, Inc., Unicode License v3
   (https://www.unicode.org/license.txt). Used only to make `studio/emoji/emoji.json` (names, groups, sequences).
+
+## Design prototype fonts (Rith Ka Clipper, Prompt 2; SIL Open Font License 1.1; NOT shipped in the app yet)
+Downloaded 2026-11-26 with the owner's OK from the official Google Fonts repository (raw.githubusercontent.com/google/fonts,
+branch main, `ofl/<family>/`), unchanged variable TTFs, stored in `docs/remodel/fonts/` with each licence text
+(`<Family>-OFL.txt`) and `SHA256SUMS.txt`. Used only by the local design prototypes in `docs/remodel/prototypes/`.
+If a direction is chosen, its fonts will be subset/converted to WOFF2 (allowed by OFL 1.1; Reserved Font Names checked
+then) and recorded again where they ship.
+- Fraunces: Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces).
+- Geist and Geist Mono: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git).
+- Bricolage Grotesque: Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage).
+- Space Grotesk: Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk).
+- JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
+- Unbounded: Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded).
+- Manrope: Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope).
+Prototype icons are simple line drawings made for this project (no icon library copied).

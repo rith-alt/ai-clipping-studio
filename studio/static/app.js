@@ -484,7 +484,9 @@ function edFromServer(s, fxBase) {                 // server state (source times
     hook_pos: posCopy(s.hook_pos), cap_pos: posCopy(s.cap_pos) };
 }
 async function openEditor(id, reopen) {
-  const c = libClips.find((x) => x.id === id || (x.family_ids || []).includes(id)) || {};
+  const pick = () => libClips.find((x) => x.id === id || (x.family_ids || []).includes(id));
+  if (!pick()) { try { libClips = (await api("/api/clips")).clips; } catch {} }   // opened before the Library list loaded
+  const c = pick() || {};
   const zoom = reopen ? ed.zoom : 1;
   go("editor");
   $("#edShimmer").classList.remove("hidden");
@@ -1025,7 +1027,11 @@ function edInspector(c, d) {
     <h3 class="insp-h">History</h3><ol id="edHist" class="hist" aria-label="Undo history"></ol>`;
   let tsave;
   $("#edTitle").oninput = () => { clearTimeout(tsave); tsave = setTimeout(async () => {      // a title is text only: saved at once
-    try { await api(`/api/clips/${ed.rootId}/meta`, { method: "PUT", body: { title: $("#edTitle").value, description: c.description || "", hashtags: c.hashtags || "" } }); markSaved("Saved"); }
+    try {                                            // keep the newest description + hashtags (never blank them)
+      const mine = (x) => x.id === ed.rootId || (x.family_ids || []).includes(ed.rootId);
+      const cur = libClips.find(mine) || (await api("/api/clips")).clips.find(mine);
+      if (!cur) throw new Error("Could not read this clip's description, so the title was not saved. Reopen the clip.");
+      await api(`/api/clips/${ed.rootId}/meta`, { method: "PUT", body: { title: $("#edTitle").value, description: cur.description || "", hashtags: cur.hashtags || "" } }); markSaved("Saved"); }
     catch (err) { toast(err.message, true); } }, 900); };
   $("#edLay").onchange = () => edChange("Changed the layout", () => (ed.st.layout = $("#edLay").value));
   $("#edCap").onchange = () => edChange("Changed the caption style", () => (ed.st.cap_style = $("#edCap").value));
