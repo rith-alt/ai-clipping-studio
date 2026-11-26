@@ -151,3 +151,11 @@ then) and recorded again where they ship.
 - Unbounded: Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded).
 - Manrope: Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope).
 Prototype icons are simple line drawings made for this project (no icon library copied).
+
+## instagram-agent-skill (MIT, data bundled + ideas adapted; added 2026-11-26)
+Source: https://github.com/Jakeschincariol/instagram-agent-skill (zip supplied by the owner, audited: local text tools,
+no network). Copyright (c) 2026 Jake Schincariol. MIT License (full text: `studio/data/instagram_agent_skill/LICENSE`).
+- Bundled unchanged: `studio/data/instagram_agent_skill/slop.json` (slop/cringe word list, invisible + typographic tables,
+  AI sentence-shape patterns).
+- Our own code adapted from its ideas and check logic: `studio/textcheck.py` (humanizer passes, "sounds human" panel,
+  caption lint, hook score). Changes for clip posts are listed at the top of that file.

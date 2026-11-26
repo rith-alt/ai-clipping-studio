@@ -893,7 +893,8 @@ def line():
 def meta_for(c, platform):
     import postpack
     t = postpack.texts(c)
-    tags = (t.get("ig_hashtags") if platform == "instagram" else t.get("yt_hashtags")) or t.get("hashtags") or ""
+    # 2026-11-26: the key is "hashtags_ig" (it was looked up as "ig_hashtags", so Instagram got the YouTube tags + #Shorts)
+    tags = (t.get("hashtags_ig") if platform == "instagram" else t.get("hashtags")) or t.get("hashtags") or ""
     if isinstance(tags, list):
         tags = " ".join(tags)
     title = t.get("yt_title") or t.get("title") or (c.get("title") or "")
@@ -915,6 +916,32 @@ def already_posted(root_id, aid):
         return False
 
 
+def text_gate(m, platform):
+    """Last check before a text is used (2026-11-26, owner rule: every title, caption and hashtag set must pass).
+    Cleans invisible characters and typography (your words are not swapped), then checks; raises Bad with the
+    reasons when it still fails, so nothing that fails is planned or posted."""
+    if platform == "test":
+        return m
+    import textcheck
+    m = dict(m)
+    m["caption"] = textcheck.humanize(m.get("caption") or "", lexical=False)[0]
+    m["title"] = textcheck.humanize(m.get("title") or "", multiline=False, lexical=False)[0]
+    tags = [t for t in (m.get("hashtags") or "").split() if t.startswith("#")]
+    probs = []
+    body = textcheck.check_body(m["caption"], "instagram" if platform == "instagram" else "youtube")
+    probs += body["problems"]
+    tg = textcheck.check_tags(tags, "instagram" if platform == "instagram" else "youtube") if tags else {"problems": []}
+    probs += tg["problems"]
+    if platform == "youtube" and m["title"]:
+        probs += textcheck.check_title(m["title"])["problems"]
+    if probs:
+        e = store.Bad("The post text did not pass the text check: " + "; ".join(probs[:4]) +
+                      ". Change the text (Social hub > the post > Edit) and try again.")
+        e.retry = False                               # the same text fails again: no automatic retries
+        raise e
+    return m
+
+
 def schedule(root_id, aid, when, source="manual", meta=None):
     c, a = store.clip(root_id), account(aid)
     if not c or not a:
@@ -924,7 +951,7 @@ def schedule(root_id, aid, when, source="manual", meta=None):
         raise store.Bad(f"This moment is already posted to {a['name']}. A moment is never posted twice to the same account.")
     if _rows("SELECT 1 FROM social_posts WHERE root_id=? AND account_id=? AND status='scheduled'", (root["id"], aid)):
         raise store.Bad(f"This moment is already planned for {a['name']}.")
-    m = variant(meta or meta_for(root, a["platform"]), a["platform"], (meta or {}).get("tagset", ""))
+    m = text_gate(variant(meta or meta_for(root, a["platform"]), a["platform"], (meta or {}).get("tagset", "")), a["platform"])
     with store.connect() as con:
         cur = con.execute("INSERT INTO social_posts (clip_id, root_id, account_id, platform, status, scheduled_at, title, caption, "
                           "hashtags, first_comment, source, created, updated) VALUES (?,?,?,?,'scheduled',?,?,?,?,?,?,?,?)",
@@ -981,10 +1008,19 @@ def post_job(worker, jid, p):
         return "done", "Real uploads are switched off.", {}
     c = store.clip(post["root_id"])
     file, _ = approved.upload_file(c)
+    if not post.get("texts_custom") and a["platform"] != "test":   # planned earlier: post the newest checked texts
+        try:
+            m = variant(meta_for(store.family_root(c) or c, a["platform"]), a["platform"])
+            if (m["title"], m["caption"], m["hashtags"]) != (post["title"] or "", post["caption"] or "", post["hashtags"] or ""):
+                update_post(post["id"], title=m["title"], caption=m["caption"], hashtags=m["hashtags"])
+                post.update(title=m["title"], caption=m["caption"], hashtags=m["hashtags"])
+        except Exception as e:
+            print(f"[social] post texts not refreshed: {e}")
     update_post(post["id"], status="posting", error="")
     worker.step(jid, f"Posting to {a['name']} ({PLATFORMS.get(a['platform'])})...")
     try:
-        res = CONNECTORS[a["platform"]].upload(a, file, {"title": post["title"] or "", "caption": post["caption"] or ""})
+        g = text_gate({"title": post["title"] or "", "caption": post["caption"] or "", "hashtags": post["hashtags"] or ""}, a["platform"])
+        res = CONNECTORS[a["platform"]].upload(a, file, {"title": g["title"], "caption": g["caption"]})
     except (Fail, store.Bad, OSError) as e:
         tries = (post["tries"] or 0) + 1
         nxt = now() + min(6 * 3600, 600 * 2 ** (tries - 1)) if tries < MAX_TRIES else None

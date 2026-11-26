@@ -224,8 +224,9 @@ def hashtags_for(c, platform):
     return out[:5]
 
 
-def texts(c):
-    """Title, YouTube Shorts title/description, Instagram caption, hashtags. Truthful: from the clip's own data."""
+def texts(c, checked=True):
+    """Title, YouTube Shorts title/description, Instagram caption, hashtags. Truthful: from the clip's own data.
+    checked=False gives the old unchecked texts (before/after comparisons only)."""
     import publish
     root = store.family_root(c) or c
     info = publish.read_info(root)
@@ -266,18 +267,30 @@ def texts(c):
     if sit_line and not first:
         first = sit_line
     save = "Save this for when you play 📌" if root.get("channel") == 3 else ""     # Secrets clips
-    yt_desc = "\n".join(x for x in (first, prompt, save or None, "", credit,
-                                    "Used with permission." + (" Captions are automatic." if has_caps else ""), "",
-                                    " ".join(yt_tags)) if x is not None)
-    ig = "\n".join(x for x in (title, sit_line or None, prompt, save or None, "", credit, "Used with permission.", "",
-                                " ".join(ig_tags))
-                   if x is not None)
-    if len(ig) > IG_MAX:
-        ig = ig[:IG_MAX]
-    return {"title": title, "yt_title": yt_title, "yt_description": yt_desc, "ig_caption": ig,
-            "hashtags": " ".join(yt_tags), "hashtags_ig": " ".join(ig_tags), "credit": credit, "link": link,
-            "comment_prompt": prompt, "save_line": save, "score": pw.get("score"), "score_label": pw.get("label"),
-            "situation_caption": sit_line}
+    if not checked:                                 # the texts exactly as made before 2026-11-26
+        yt_desc = "\n".join(x for x in (first, prompt, save or None, "", credit,
+                                        "Used with permission." + (" Captions are automatic." if has_caps else ""), "",
+                                        " ".join(yt_tags)) if x is not None)
+        ig = "\n".join(x for x in (title, sit_line or None, prompt, save or None, "", credit, "Used with permission.", "",
+                                    " ".join(ig_tags)) if x is not None)
+        return {"title": title, "yt_title": yt_title, "yt_description": yt_desc, "ig_caption": ig[:IG_MAX],
+                "hashtags": " ".join(yt_tags), "hashtags_ig": " ".join(ig_tags), "credit": credit, "link": link,
+                "comment_prompt": prompt, "save_line": save, "score": pw.get("score"), "score_label": pw.get("label"),
+                "situation_caption": sit_line}
+    # 2026-11-26: every text is cleaned, scored and checked (textcheck: our rules + instagram-agent-skill ideas, MIT);
+    # a text that fails is rewritten or simplified and checked again before it is used anywhere.
+    try:
+        import textcheck
+        out = textcheck.build(root, info, {"title": title, "first": first, "sit": sit_line, "prompt": prompt, "save": save,
+                                           "disp": disp, "link": link, "has_caps": has_caps, "yt_tags": yt_tags, "ig_tags": ig_tags})
+    except Exception as e:                            # the checker must never stop posting packs: old texts, marked unchecked
+        print(f"[postpack] text check failed, unchecked texts used: {e}")
+        out = texts(c, checked=False)
+        out["text_check"] = {"ok": False, "scores": {}, "problems": {"checker": [f"the text check could not run ({e})"]}}
+        return out
+    out.pop("_report", None)
+    out.update(score=pw.get("score"), score_label=pw.get("label"), situation_caption=out.get("situation_caption", sit_line))
+    return out
 
 
 def write_txt(c, pack=None):
