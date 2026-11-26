@@ -186,7 +186,7 @@ def http(method, url, data=None, headers=None, raw=None, timeout=60):
         try:
             j = json.loads(txt)
         except ValueError:
-            j = {"error": txt[:300].decode("utf-8", "replace")}
+            j = {"error": txt[:2000].decode("utf-8", "replace")}
         return e.code, dict(e.headers or {}), j
 
 
@@ -613,38 +613,76 @@ class InstagramConnector(Connector):
             self._fb_account(tok["access_token"], tok.get("user_id", ""))
 
     # ---------------------------------------------------------------- posting a Reel (direct upload from this PC)
-    def upload(self, acc, file, meta):
+    POLL_EVERY, POLL_TIMES = 20, 15                           # Meta: check status about once a minute, <= 5 minutes
+
+    def _fail(self, step, st, j, at, plain, retry=True):
+        """Raise a Fail that carries Meta's FULL answer for this step (key blanked), and log it."""
+        body = meta_body(st, j, at)
+        log_meta_error(f"instagram {step}", body)
+        raise Fail(f"{plain} Step: {step}. Meta's answer: {body}" + (" It will be tried again." if retry else ""))
+
+    def upload(self, acc, file, meta, dry_run=False):
+        """Reel upload (resumable protocol, Meta docs v27.0): 1 create container (media_type=REELS,
+        upload_type=resumable) -> id + uri; 2 POST the bytes to the uri with headers Authorization: OAuth <key>,
+        offset: 0, file_size: <bytes>; 3 wait for status_code FINISHED; 4 media_publish.
+        dry_run=True stops after step 3 (nothing is published; the container expires by itself after 24 h)."""
+        import igspec
         tok = self.access(acc)
         uid, at = tok.get("user_id"), tok["access_token"]
-        host = self.F if self.kind(tok) == "fb" else self.G
+        kind = self.kind(tok)
+        host = self.F if kind == "fb" else self.G
+        tmp = store.DATA / "ig_upload_tmp"
+        try:
+            send, rep = igspec.prepare(file, tmp)            # same picture, moov at front, no edit list, AAC 48 kHz
+        except igspec.SpecError as e:
+            raise Fail(str(e))
+        try:
+            return self._upload_copy(send, rep, uid, at, kind, host, meta, dry_run)
+        finally:
+            try:
+                Path(send).unlink()                           # our own temporary copy, never a clip file
+            except OSError:
+                pass
+
+    def _upload_copy(self, send, rep, uid, at, kind, host, meta, dry_run):
         st, _, j = http("POST", f"{host}/{IG_VER}/{uid}/media",
                         {"media_type": "REELS", "upload_type": "resumable", "caption": meta["caption"][:2200], "access_token": at})
-        cid, uri = (j or {}).get("id"), (j or {}).get("uri")
+        cid, uri = (j or {}).get("id") if isinstance(j, dict) else None, (j or {}).get("uri") if isinstance(j, dict) else None
         if st != 200 or not cid:
-            raise Fail(f"Instagram refused the upload ({_err(j) or st}).")
+            self._fail("1 create container", st, j, at, f"Instagram refused the upload ({_err(j) or st}).")
         if not uri:
-            raise Fail("Instagram did not give a direct-upload address for this login type, so the video could not be "
-                       "sent from this PC. Nothing was posted.")
-        data = Path(file).read_bytes()
-        st, _, _ = http("POST", uri, raw=data, timeout=900, headers={"Authorization": f"OAuth {at}", "offset": "0",
-                                                                      "file_size": str(len(data))})
-        if st != 200:
-            raise Fail(f"The Instagram upload did not finish ({st}). It will be tried again.")
-        status = ""
-        for _ in range(30):                                   # Instagram processes the video, then it can be published
+            self._fail("1 create container", st, j, at, "Instagram did not give a direct-upload address for this login "
+                       "type, so the video could not be sent from this PC. Nothing was posted.", retry=False)
+        data = Path(send).read_bytes()
+        st, hd, j = http("POST", uri, raw=data, timeout=900,
+                         headers={"Authorization": f"OAuth {at}", "offset": "0", "file_size": str(len(data))})
+        ok_body = isinstance(j, dict) and j.get("success") is not False and not j.get("debug_info") and not j.get("error")
+        if st != 200 or not ok_body:
+            plain = "The Instagram file upload did not finish."
+            if kind == "ig":
+                plain += (" Note: this account uses the older 'Instagram login' key (graph.instagram.com); Meta documents "
+                          "direct file upload only for the Facebook Login setup (keys that start with EAA).")
+            hint = {k: v for k, v in (hd or {}).items() if k.lower() in ("www-authenticate", "x-fb-trace-id",
+                                                                        "x-fb-debug", "x-fb-request-id")}
+            self._fail("2 upload file", st, {"answer": j, "headers": hint, "sent_bytes": len(data),
+                                             "file": rep["after"]["info"]}, at, plain)
+        status, j2 = "", None
+        for _ in range(self.POLL_TIMES):                      # Instagram processes the video, then it can be published
             s2, _, j2 = http("GET", f"{host}/{IG_VER}/{cid}?" + urllib.parse.urlencode(
-                {"fields": "status_code", "access_token": at}))
+                {"fields": "status_code,status", "access_token": at}))
             status = (j2 or {}).get("status_code", "") if isinstance(j2, dict) else ""
-            if status in ("FINISHED", "ERROR", "EXPIRED", "PUBLISHED"):
+            if status in ("FINISHED", "ERROR", "EXPIRED", "PUBLISHED") or s2 != 200:
                 break
-            time.sleep(10)
-        if status in ("ERROR", "EXPIRED"):
-            raise Fail(f"Instagram could not process the video ({status}). It will be tried again.")
-        if status != "FINISHED" and status != "PUBLISHED":
-            raise Fail("Instagram took too long to process the video. It will be tried again.")
+            time.sleep(self.POLL_EVERY)
+        if status in ("ERROR", "EXPIRED") or not status:
+            self._fail("3 processing", 200 if status else s2, j2, at, f"Instagram could not process the video ({status or 'no status'}).")
+        if status not in ("FINISHED", "PUBLISHED"):
+            self._fail("3 processing", 200, j2, at, "Instagram took too long to process the video.")
+        if dry_run:
+            return {"remote_id": "", "url": "", "container": cid, "status": status, "dry_run": True}
         st, _, j = http("POST", f"{host}/{IG_VER}/{uid}/media_publish", {"creation_id": cid, "access_token": at})
-        if st != 200 or "id" not in j:
-            raise Fail(f"Instagram did not publish the Reel ({_err(j) or st}). It will be tried again.")
+        if st != 200 or not isinstance(j, dict) or "id" not in j:
+            self._fail("4 publish", st, j, at, f"Instagram did not publish the Reel ({_err(j) or st}).")
         return {"remote_id": j["id"], "url": ""}
 
 
@@ -672,6 +710,37 @@ def _meta_err(j, secret=""):
         msg = BLOCKED_MSG
     return {"code": e.get("code"), "subcode": e.get("error_subcode") or e.get("subcode"), "type": e.get("type", ""),
             "message": msg}
+
+
+def redact(text, secret=""):
+    """Blank out any key: the saved one, Meta-looking keys, access_token=..., OAuth/Bearer ... ."""
+    s = str(text or "")
+    if secret and len(secret) > 8:
+        s = s.replace(secret, "[key]")
+    s = re.sub(r"(EAA|IGA|IGQ)[A-Za-z0-9_\-]{20,}", "[key]", s)
+    s = re.sub(r"(access_token[\"']?\s*[=:]\s*[\"']?)[^&\s\"',}]+", r"\1[key]", s, flags=re.I)
+    s = re.sub(r"\b(OAuth|Bearer)\s+[A-Za-z0-9_\-.|]{16,}", r"\1 [key]", s)
+    return s
+
+
+def meta_body(st, j, secret="", limit=1500):
+    """Meta's whole answer as text ('HTTP 400: {...}'), key blanked, at most `limit` characters."""
+    if isinstance(j, (dict, list)):
+        txt = json.dumps(j, ensure_ascii=False, default=str)
+    elif isinstance(j, bytes):
+        txt = j[:4000].decode("utf-8", "replace")
+    else:
+        txt = str(j if j is not None else "")
+    return redact(f"HTTP {st}: {txt.strip() or '(empty answer)'}", secret)[:limit]
+
+
+def log_meta_error(step, body):
+    """Keep every failed step in the data folder (social_errors.log; never in Git, *.log is ignored)."""
+    try:
+        with open(store.DATA / "social_errors.log", "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {step}: {redact(body)}\n")
+    except OSError:
+        pass
 
 
 META_DEV_URL = "https://developers.facebook.com/"
